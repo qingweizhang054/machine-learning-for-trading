@@ -27,7 +27,7 @@ from __future__ import annotations
 import math
 import warnings
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -36,7 +36,6 @@ import numpy as np
 import polars as pl
 
 from case_studies.utils.backtest_loaders import (
-    BacktestConfig,
     declared_rebalance_step,
     get_backtest_config,
 )
@@ -48,6 +47,7 @@ from case_studies.utils.backtest_presets import (
     strategy_view,
 )
 from case_studies.utils.signals import build_target_weights_from_config
+from case_studies.utils.warning_policy import warn_the_reader
 
 # ---------------------------------------------------------------------------
 # Periods per year for Sharpe annualization
@@ -252,7 +252,7 @@ def calendar_periods_per_year(calendar: str) -> int:
 # not a return series. Measured on the `us_firm_characteristics` registry,
 # 2026-09-07: 46 registered runs hold a period return below -100%, and the worst
 # of them reports sharpe 1.547 and a positive cagr against a total return of
-# -202.3 (ml4t/agent-workspace#920).
+# -202.3.
 #
 # The engine models no creditor, so the largest loss it can express is the
 # capital: the period that would take equity through zero is truncated to
@@ -301,9 +301,13 @@ RUIN_UNRANKABLE_METRICS: tuple[str, ...] = (
 def first_ruin_index(returns) -> int | None:
     """Index of the first period whose loss takes cumulative equity to zero.
 
-    ``None`` when the path stays solvent. A period return below -100% is not by
-    itself ruin - prior gains can absorb it - so the test is on the equity curve
-    rather than on any single return.
+    ``None`` when the path stays solvent. The test is on the equity curve rather
+    than on any single return, because a path can be taken out by an ordinary run
+    of losses and no one of them is the one that did it. Prior gains do not absorb
+    a period at or below -100%: ``1 + r <= 0`` multiplies a solvent equity to zero
+    or below whatever it had accumulated, so such a period always ruins the path
+    it appears in. ``_run_vectorized`` refuses that period rather than letting it
+    reach here, since no position produces it.
     """
     arr = np.asarray(returns, dtype=float)
     if arr.size == 0:
@@ -564,7 +568,7 @@ class RiskTriggerLog:
     """How many times each declared risk control acted during one backtest.
 
     A risk overlay that never fired was indistinguishable from one that was never
-    installed, and the two have opposite meanings (ml4t/agent-workspace#1051). The
+    installed, and the two have opposite meanings. The
     registry carried `num_trades` and the performance metrics and nothing else, so
     a reader comparing an overlay against the strategy it was laid on could
     conclude "the control acted" from a difference and nothing at all from a
@@ -760,7 +764,7 @@ def precompute_weights(
     # the same point or the two paths build different portfolios under one identity. Doing
     # it to the finished weights is not the same operation and is worse than not doing it:
     # with `top_k=2` picking A and B, dropping B leaves a book half in cash, where narrowing
-    # first picks A and C at the intended weight each (ml4t/agent-workspace#911).
+    # first picks A and C at the intended weight each.
     predictions = apply_traded_universe(predictions, prices, signal_config, case_study=case_study)
     weights = build_target_weights_from_config(predictions, signal_config)
     alloc_spec = strategy.get("allocation")
@@ -1022,11 +1026,12 @@ def substitute_continuous_return_for_classification(
                 f"between the classification and continuous-return label "
                 f"parquets; re-run the upstream label step for {case_study!r}."
             )
-        print(
-            f"  WARN substitute_continuous_return_for_classification: "
-            f"{n_null}/{n_total} ({null_rate:.4%}) predictions for "
-            f"classification label {label!r} have no matching {eval_label!r} "
-            f"value after join on (timestamp, symbol); dropping those rows."
+        warn_the_reader(
+            f"{n_null}/{n_total} ({null_rate:.4%}) predictions for classification label "
+            f"{label!r} have no matching {eval_label!r} value after join on "
+            f"(timestamp, symbol); dropping those rows.",
+            source="substitute_continuous_return_for_classification",
+            key=(case_study, label, eval_label, n_null, n_total),
         )
         joined = joined.filter(pl.col("y_true").is_not_null())
     return joined
@@ -1236,7 +1241,7 @@ def _restore_ruin_nans(metrics: dict) -> dict:
     branch - which reads the metrics back out of the registry rather than
     recomputing them - handed the None straight to those same lines. A cached
     bankrupt run therefore failed where a fresh one printed
-    (ml4t/agent-workspace#1051's neighbour, found by review job #18941).
+    the neighbour of the defect above.
 
     Only where `ruin` says the NULL was written on purpose. Everywhere else a
     NULL means the metric was never computed, and inventing a NaN for it would
@@ -1252,12 +1257,6 @@ def _restore_ruin_nans(metrics: dict) -> dict:
     return metrics
 
 
-# One entry per (case study, label, panel width, prediction width) already reported, so a
-# sweep of twelve backtests over one prediction set prints the diagnostic once rather than
-# twelve times. Process-scoped: a notebook is one process, which is the scope that matters.
-_UNPRICED_UNIVERSE_REPORTED: set[tuple[str, str, int, int]] = set()
-
-
 def apply_traded_universe(
     predictions: pl.DataFrame,
     prices: pl.DataFrame,
@@ -1267,23 +1266,23 @@ def apply_traded_universe(
 ) -> pl.DataFrame:
     """Narrow *predictions* to the universe the spec says this run trades.
 
-    Returns them unchanged when ``signal_config`` declares no ``traded_universe``,
-    which is every full run and every spec written before the key existed.
+     Returns them unchanged when ``signal_config`` declares no ``traded_universe``,
+     which is every full run and every spec written before the key existed.
 
-    A declaration is a claim about the panel, so it is checked against the panel
-    rather than trusted: the digest here and the one the caller hashed both cover
-    the sorted symbol list, so a panel that is not the one the caller declared stops
-    the run instead of registering a result under an identity that describes a
-    different portfolio. That is the whole point of the key - a reduced run must not
-    be able to hash like the full run over the same predictions
-    (ml4t/agent-workspace#911).
+     A declaration is a claim about the panel, so it is checked against the panel
+     rather than trusted: the digest here and the one the caller hashed both cover
+     the sorted symbol list, so a panel that is not the one the caller declared stops
+     the run instead of registering a result under an identity that describes a
+     different portfolio. That is the whole point of the key - a reduced run must not
+     be able to hash like the full run over the same predictions
+    .
 
-    The narrowing itself is what makes ``MAX_SYMBOLS`` reduce on the vectorized path,
-    where ``gross_ret = weight * y_true`` is computed from the predictions and never
-    consults ``prices``. On the engine path it is close to a no-op, because an
-    unpriced name could not fill there anyway; doing it in both places keeps
-    ``n_assets`` - which the notebooks read off the panel to decide which ``top_k``
-    schemes are feasible - describing the cross-section the sweep actually ranks.
+     The narrowing itself is what makes ``MAX_SYMBOLS`` reduce on the vectorized path,
+     where ``gross_ret = weight * y_true`` is computed from the predictions and never
+     consults ``prices``. On the engine path it is close to a no-op, because an
+     unpriced name could not fill there anyway; doing it in both places keeps
+     ``n_assets`` - which the notebooks read off the panel to decide which ``top_k``
+     schemes are feasible - describing the cross-section the sweep actually ranks.
     """
     from case_studies.utils.backtest_presets import traded_universe_declaration
 
@@ -1330,7 +1329,7 @@ def warn_if_the_panel_does_not_bound_the_universe(
     production sweep with the production cost per backtest. Measured on
     us_firm_characteristics/11_backtest, 2026-08-24: 8 predictions x 4 schemes at
     300 symbols and at 3,708 gave bit-identical Sharpe, CAGR and drawdown across
-    all 32 backtests, in 21 s against 19 s (ml4t/agent-workspace#911).
+    all 32 backtests, in 21 s against 19 s.
 
     This warns and does not act, which is a decision the engine cannot make on
     its own. Both ways of acting were tried and both are wrong here:
@@ -1368,7 +1367,7 @@ def warn_if_the_panel_does_not_bound_the_universe(
     and which of the seven this is being read in is not something this function
     can know. (76 of the 195 numbered case-study notebooks install it in total; a
     recursive grep also finds an archived notebook and the line you are reading,
-    which is why that count comes back as 78 - ml4t/agent-workspace#1078.)
+    which is why that count comes back as 78.)
     The ``warnings`` call is what a library caller and the tests read; the print is
     what survives the filter and lands in the rendered cell. It is emitted once per
     (case study, label, panel width, prediction width) because a sweep calls
@@ -1393,14 +1392,16 @@ def warn_if_the_panel_does_not_bound_the_universe(
         f"predictions carry {predictions['symbol'].n_unique()}, {unpriced['symbol'].n_unique()} "
         "of which it cannot price. The vectorized path takes its universe and its P&L from "
         "the predictions, so this run trades every predicted name at the full cost per "
-        "backtest and the narrower panel reduces nothing (ml4t/agent-workspace#911). "
+        "backtest and the narrower panel reduces nothing. "
         "TOP_N_PREDICTIONS is the knob that reduces this stage."
     )
-    warnings.warn(message, stacklevel=2)
-    seen = (case_study, label, priced.height, int(predictions["symbol"].n_unique()))
-    if seen not in _UNPRICED_UNIVERSE_REPORTED:
-        _UNPRICED_UNIVERSE_REPORTED.add(seen)
-        print(f"  WARN warn_if_the_panel_does_not_bound_the_universe: {message}")
+    warn_the_reader(
+        message,
+        source="warn_if_the_panel_does_not_bound_the_universe",
+        # Coarser than the message, which carries counts that move per call: one line per
+        # (case study, label, panel width, prediction width), not one per scheme in a sweep.
+        key=(case_study, label, priced.height, int(predictions["symbol"].n_unique())),
+    )
 
 
 def run_backtest(
@@ -1519,7 +1520,7 @@ def run_backtest(
     initial_cash = float(strategy_spec["backtest_config"]["cash"]["initial"])
     # The step decides which slots are traded, so the spec has to record the one this run
     # uses - otherwise two runs at different steps hash alike and the second is skipped
-    # (ml4t/agent-workspace#1005). Stamped here rather than only in build_backtest_spec
+    # . Stamped here rather than only in build_backtest_spec
     # because several notebooks build a spec without passing `label`, and this is the one
     # place that always has both the case study and the label.
     if label:
@@ -1546,7 +1547,7 @@ def run_backtest(
 
     # The universe the spec says this run trades, when it says one. This is what makes a
     # reduced run a different identity from the full run over the same predictions, and
-    # what makes the reduction reduce on the vectorized path (ml4t/agent-workspace#911).
+    # what makes the reduction reduce on the vectorized path.
     # The sp500_options HTM path is excluded for the same reason as the warning below:
     # its `prices` frame and its predictions are not indexed by the same kind of symbol.
     _symbol_indexed_alike = not (case_study == "sp500_options" and label == "ret_to_expiry")
@@ -2616,6 +2617,52 @@ def _run_vectorized(
                     )
                 port_ret = port_ret_filtered
 
+    # A single period cannot take more than the whole account, and this path can say it did.
+    #
+    # `gross_ret` above is `sum(weight * y_true)` and nothing else: there is no broker, no
+    # margin and no position state between two rebalance dates, so a short position's loss
+    # is unbounded in that product. A short at -1/5 against a one-month forward return of
+    # +8.44 contributes -1.69, and the period is registered as a 169% loss. Every spec that
+    # reaches here declares `account.allow_leverage: false` and a short maintenance margin
+    # (0.3 in us_firm_characteristics), against which the broker would have closed the
+    # position inside the month; `_run_vectorized` never reads `backtest_config.account`.
+    #
+    # Measured 2026-11-03 on us_firm_characteristics, the one case study that runs long/short
+    # on this path: 46 of its 2,620 registered backtests carry a month below -100%, worst
+    # -168.9%. Its `fwd_ret_1m` panel holds 1,723 returns above +100% and 20 above +500%, so
+    # a top-5 short leg reaches this whenever it picks one. The four other long/short case
+    # studies - cme_futures, crypto_perps_funding, nasdaq100_microstructure,
+    # us_equities_panel - are all `mode: engine` and none of them produces a period below
+    # -100%, because the engine closes the position.
+    #
+    # So the run stops. Capping the loss at -100% would be a liquidation model, and the price
+    # at which a liquidation fills is intra-period state this path does not have; recording it
+    # concedes a return no position can produce. A long-only book cannot reach here at all: a
+    # fully invested long book is bounded below by the worst outcome it holds.
+    broke_the_account = port_ret.filter(pl.col("gross_ret") < -1.0)
+    if not broke_the_account.is_empty():
+        worst = (
+            bt.join(broke_the_account.select("timestamp"), on="timestamp", how="semi")
+            .with_columns(contribution=pl.col("weight") * pl.col("y_true"))
+            .sort("contribution")
+            .head(3)
+        )
+        named = ", ".join(
+            f"{row['symbol']}@{row['timestamp']} weight={row['weight']:+.4f} "
+            f"y_true={row['y_true']:+.4f} -> {row['contribution']:+.4f}"
+            for row in worst.iter_rows(named=True)
+        )
+        worst_period = float(broke_the_account["gross_ret"].min())
+        raise ValueError(
+            f"{case_study}/{label}: {broke_the_account.height} of {port_ret.height} periods "
+            f"lose more than the whole account, worst {worst_period:.4f}. The largest "
+            f"contributions are {named}. This path computes sum(weight * y_true) with no "
+            "broker between rebalance dates, so a short position's loss is unbounded, while "
+            "the account spec forbids leverage and sets a short maintenance margin the "
+            "position would have been closed against. Bound the short leg, or run this "
+            "configuration on the engine path, which holds the positions it prices."
+        )
+
     # Apply portfolio-level risk overlays (post-hoc on return series)
     trigger_log = RiskTriggerLog()
     if risk_spec:
@@ -2691,8 +2738,8 @@ def _apply_vectorized_risk(
     # A position rule declared here installs nothing on this path - the
     # close-to-close series cannot express an intrabar stop - so the run would
     # register under an identity named for a stop that never ran. That is
-    # `rules/notebook-standards.md` C17's shape, and ml4t/agent-workspace#1051 is
-    # about not letting it register silently, so it stops here instead.
+    # `rules/notebook-standards.md` C17's shape, and the point is not to let it
+    # register silently, so it stops here instead.
     position_rules = risk_spec.get("position_rules", [])
     if position_rules:
         declared = ", ".join(str(rc.get("name", rc.get("type"))) for rc in position_rules)
@@ -2952,29 +2999,29 @@ def _refuse_an_allocation_that_produced_no_target(
 ) -> None:
     """Refuse to register a run whose strategy produced no target weight at any rebalance.
 
-    An empty weight frame over a non-empty evaluation window is not a strategy that traded
-    little. It is a strategy the engine was never given anything to trade towards, so it holds
-    a flat account for the whole window and every return-derived metric it records is the
-    metric of that flat account: `total_return` 0, `sharpe` 0.0. Written to the registry those
-    read as a configuration that was tried and lost nothing, and a 0.0 Sharpe then sits above
-    every candidate whose Sharpe is negative. Nothing downstream filters it out of the trial
-    count - `cohort_metrics` lists cohort members straight from `backtest_runs` with no
-    zero-trade clause - so an absence is counted as a trial against every real candidate
-    beside it.
+     An empty weight frame over a non-empty evaluation window is not a strategy that traded
+     little. It is a strategy the engine was never given anything to trade towards, so it holds
+     a flat account for the whole window and every return-derived metric it records is the
+     metric of that flat account: `total_return` 0, `sharpe` 0.0. Written to the registry those
+     read as a configuration that was tried and lost nothing, and a 0.0 Sharpe then sits above
+     every candidate whose Sharpe is negative. Nothing downstream filters it out of the trial
+     count - `cohort_metrics` lists cohort members straight from `backtest_runs` with no
+     zero-trade clause - so an absence is counted as a trial against every real candidate
+     beside it.
 
-    `fx_pairs`' `mvo_ledoit_wolf` at `top_k=2` is the measured case
-    (ml4t/agent-workspace#1004): `compute_mvo_weights` skipped every one of 2,063 rebalances
-    for having a two-name cross-section and returned the empty schema-only frame.
+     `fx_pairs`' `mvo_ledoit_wolf` at `top_k=2` is the measured case
+    : `compute_mvo_weights` skipped every one of 2,063 rebalances
+     for having a two-name cross-section and returned the empty schema-only frame.
 
-    **The test is the weight frame, not the trade count.** A run with `num_trades == 0` and a
-    non-empty weight frame is a different condition with different causes, and at least one of
-    them is legitimate: a CI fixture whose panel is one or four bars long has a target and no
-    later bar to fill it on under `next_bar` execution. Refusing on the trade count alone
-    stopped eleven such fixture backtests across `test_research_contract_execution` and
-    `test_cme_futures_research`, which is the wrong answer - nothing is wrong with them.
+     **The test is the weight frame, not the trade count.** A run with `num_trades == 0` and a
+     non-empty weight frame is a different condition with different causes, and at least one of
+     them is legitimate: a CI fixture whose panel is one or four bars long has a target and no
+     later bar to fill it on under `next_bar` execution. Refusing on the trade count alone
+     stopped eleven such fixture backtests across `test_research_contract_execution` and
+     `test_cme_futures_research`, which is the wrong answer - nothing is wrong with them.
 
-    An empty return series is a different failure with its own diagnosis upstream and is left
-    to it.
+     An empty return series is a different failure with its own diagnosis upstream and is left
+     to it.
     """
     if weights is None or weights.height > 0:
         return

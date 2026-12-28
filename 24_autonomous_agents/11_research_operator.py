@@ -68,11 +68,22 @@
 #
 # This notebook re-displays saved traces by default. `RUN_LIVE = False` is the
 # publication path and makes no API calls or model-supplied shell calls.
+#
+# [Prompt Injection, Retrieval Poisoning, and Least
+# Privilege](https://ml4trading.io/primer/prompt-injection-retrieval-poisoning-and-least-privilege/)
+# covers why protecting an agent's evidence and restricting its authority are
+# separate problems, and what a warden between the agent and its tools catches.
 
 # %%
 """Replay (or run) one iteration of the ML4T Research Operator on ETFs §20.9."""
 
 from __future__ import annotations
+
+import sys
+
+from utils.paths import get_chapter_dir
+
+sys.path.insert(0, str(get_chapter_dir(24)))
 
 import json
 import re
@@ -82,7 +93,6 @@ import polars as pl
 import research_operator as ro
 from IPython.display import Markdown, display
 
-from utils.paths import get_chapter_dir
 from utils.style import COLORS, FIGSIZE, add_message_title, show_with_alt, zero_line
 
 # %% [markdown]

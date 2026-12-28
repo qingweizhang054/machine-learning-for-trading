@@ -1,46 +1,87 @@
-# Machine Learning for Trading — 3rd Edition
+# Machine Learning for Trading, 3rd Edition
 
-**Build, test, and deploy ML-driven trading strategies — from data sourcing to live execution.**
+[![Reader install](https://github.com/stefan-jansen/machine-learning-for-trading/actions/workflows/reader-install.yml/badge.svg?branch=main)](https://github.com/stefan-jansen/machine-learning-for-trading/actions/workflows/reader-install.yml) [![Discord](https://img.shields.io/badge/Discord-join%20the%20readers-5865F2?logo=discord&logoColor=white)](https://discord.gg/Jdh9EANngc)
 
-This repository hosts the code for [*Machine Learning for Trading, 3rd Edition*](https://amzn.to/4eigy2F)
-by [Stefan Jansen](https://www.linkedin.com/in/applied-ai/) — a ground-up
-rebuild, organized around one end-to-end workflow: how you define a research idea and develop it iteratively into a
-strategy you can actually run, and keep running, in a live market.
+**Build, test, and deploy ML-driven trading strategies, from data sourcing to live execution.**
 
-- [Nine case studies](https://www.ml4trading.io/case-studies/) illustrate the workflow throughout the 27 chapters of the
-  book, from raw data through features, models, backtests, costs, and risk to deployment.
-- **Generative AI** and **autonomous agents** are new to this edition and cut across that workflow, bringing
-  retrieval-augmented generation, knowledge graphs, and multi-agent systems to financial research.
-- The [companion website](https://ml4trading.io) features [112 primers](https://ml4trading.io/primer/),
-  [61 agent skills](https://ml4trading.io/skills/),
-  and [six production Python libraries](https://ml4trading.io/libraries/)
-  that facilitate substantial parts of the workflow.
-
-**Start here: [Installation](docs/installation.md)** walks a blank Linux, Windows or macOS
-machine to a running notebook, prerequisites included. The short version is under
-[Quick Start](#quick-start) below.
-
-<!-- offerings:next start -->
-> **Next free session:** [How to Be Productive with Coding Agents, Beyond Code](https://maven.com/p/efe730), a 30-minute live session on **Wednesday, September 30, 2026, 11:00 AM ET / 15:00 UTC**. [All courses, workshops, and free lessons](https://ml4trading.io/courses/?utm_source=github&utm_medium=readme&utm_campaign=ml4t3e&utm_content=offerings).
-<!-- offerings:next end -->
+The code for [*Machine Learning for Trading, 3rd Edition*](https://amzn.to/4eigy2F) by
+[Stefan Jansen](https://www.linkedin.com/in/applied-ai/): 27 chapters and nine case studies, rebuilt
+from the ground up around one end-to-end workflow. How a research idea becomes a strategy you can
+run, and keep running, in a live market.
 
 <p align="center">
   <a href="https://amzn.to/4eigy2F"><img src="assets/cover.png" width="45%" alt="Machine Learning for Trading, 3rd Edition"></a>
 </p>
+
+<p align="center">
+  <a href="https://amzn.to/4eigy2F">Get the book</a> ·
+  <a href="https://ml4trading.io?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_hero_home">ml4trading.io</a> ·
+  <a href="#courses-and-workshops">Courses and free live sessions</a> ·
+  <a href="https://ml4trading.io/primer/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_hero_primer">137 background primers</a> ·
+  <a href="#the-six-libraries">Six Python libraries</a> ·
+  <a href="https://discord.gg/Jdh9EANngc">Discord</a>
+</p>
+
+**Looking for the second edition?** `git checkout second-edition` - complete, stable, and exactly
+where that book describes it. It teaches the ML algorithms themselves, one family per chapter; this
+edition teaches the process that turns a model into a strategy you can run. [How the two editions
+divide the material](#what-the-two-editions-each-teach).
+
+## Contents
+
+- [The six libraries](#the-six-libraries) the notebooks are built on, each usable on its own
+- [What's new in the third edition](#whats-new-in-the-third-edition)
+- [Nine case studies](#nine-case-studies), the structural centerpiece of this edition
+- [Courses and workshops](#courses-and-workshops)
+- [The code, chapter by chapter](#the-code-chapter-by-chapter), 27 chapter guides
+- [Quick start](#quick-start): install, download the data, run your first notebook
+- [Companion resources](#companion-resources): primers and agent skills
+- [Repository layout](#repository-layout)
+- [Community](#community): the reader Discord
+
+---
+
+## The Six Libraries
+
+The notebooks in this repository do not reimplement the pipeline chapter by chapter. They call six
+Python packages, one per stage of the workflow, which are released on PyPI and documented
+independently. `uv sync` installs all six, so if you have run the quick start you already have them;
+each also installs on its own and works without the book.
+
+| Library | Stage | What it does | Install | Source |
+|---|---|---|---|---|
+| [`ml4t-data`](https://ml4trading.io/docs/data/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_libraries_data) | Data | Unified market-data acquisition from 19+ providers behind one interface | `pip install ml4t-data` | [`ml4t/data`](https://github.com/ml4t/data) |
+| [`ml4t-engineer`](https://ml4trading.io/docs/engineer/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_libraries_engineer) | Signal | Features, labels, alternative bars, and leakage-safe dataset preparation | `pip install ml4t-engineer` | [`ml4t/engineer`](https://github.com/ml4t/engineer) |
+| [`ml4t-models`](https://ml4trading.io/docs/models/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_libraries_models) | Models | Finance-native latent factors, SDFs, direct prediction, and portfolio learning | `pip install ml4t-models` | [`ml4t/models`](https://github.com/ml4t/models) |
+| [`ml4t-diagnostic`](https://ml4trading.io/docs/diagnostic/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_libraries_diagnostic) | Evaluation | Feature validation, strategy diagnostics, and the Deflated Sharpe Ratio | `pip install ml4t-diagnostic` | [`ml4t/diagnostic`](https://github.com/ml4t/diagnostic) |
+| [`ml4t-backtest`](https://ml4trading.io/docs/backtest/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_libraries_backtest) | Strategy | Event-driven backtesting with realistic execution | `pip install ml4t-backtest` | [`ml4t/backtest`](https://github.com/ml4t/backtest) |
+| [`ml4t-live`](https://ml4trading.io/docs/live/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_libraries_live) | Deployment | Production trading with broker integrations | `pip install ml4t-live` | [`ml4t/live`](https://github.com/ml4t/live) |
+
+What distinguishes them from a generic equivalent is the error each one is built to prevent, and
+they take the inputs that make the guard checkable. Given a timestamp column, `ml4t-engineer` moves
+a train/test split to a timestamp-group boundary, so one timestamp cannot land in both partitions,
+and its quantile cutoffs are computed from training indices you pass rather than from the whole
+panel. `ml4t-diagnostic` deflates a Sharpe ratio by the number of configurations tried, which it
+takes as an argument because only the caller knows how large the search was. `ml4t-backtest` ships
+profiles whose execution mode is `next_bar`, so a market order fills at the following bar's open and
+not at the price its own signal was computed from.
+
+The API reference for each, including where a guard needs an argument from you, is at
+[ml4trading.io/libraries](https://ml4trading.io/libraries/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_libraries_hub).
 
 ---
 
 ## What's New in the Third Edition
 
 The whole book traces one path: from data infrastructure and strategy research, across an *evidence boundary* that
-separates tuning from evaluation, to deployment and monitoring — with a feedback loop that retrains, pauses, or
+separates tuning from evaluation, to deployment and monitoring, with a feedback loop that retrains, pauses, or
 retires a strategy as its edge decays.
 
 <p align="center">
   <img src="assets/workflow.png" width="90%" alt="The ML4T workflow: data infrastructure and strategy research, an evidence boundary separating tuning from evaluation, and deployment with a retrain/pause/retire feedback loop">
 </p>
 
-Where earlier editions moved technique by technique, the third edition runs that one process end to end — and adds
+Where earlier editions moved technique by technique, the third edition runs that one process end to end, and adds
 substantial new material:
 
 - **A wider model toolkit**: from gradient boosting (XGBoost, LightGBM, CatBoost) to deep time-series architectures
@@ -61,7 +102,7 @@ substantial new material:
   history is short.
 
 Methodological rigor is treated as a first-class topic rather than an afterthought. The book draws an explicit line
-between exploration and confirmation — the *evidence boundary* — uses walk-forward cross-validation throughout, and
+between exploration and confirmation, the *evidence boundary*, uses walk-forward cross-validation throughout, and
 confronts the multiple-testing and overfitting problems that quietly invalidate most backtests, with tools like the
 Deflated Sharpe Ratio, the Rademacher Anti-Serum, and White's Reality Check, plus conformal prediction for honest
 uncertainty estimates.
@@ -70,12 +111,27 @@ The data layer moves to **Polars** for fast, expression-based manipulation, and 
 Docker environments** so results repeat across machines; PyTorch, LightGBM, Optuna, and Plotly round out the modeling
 and visualization stack.
 
+### What the Two Editions Each Teach
+
+The second edition teaches the machine learning algorithms themselves, one family per chapter, some
+coded from scratch: in [`13_unsupervised_learning/03_clustering_algorithms/`](https://github.com/stefan-jansen/machine-learning-for-trading/tree/second-edition/13_unsupervised_learning/03_clustering_algorithms),
+`06_gaussian_mixture_models.ipynb` walks through the expectation-maximization algorithm before
+fitting a mixture, and `02_kmeans_implementation.ipynb` codes k-means by hand. This third edition is
+about the process that turns a model into a strategy you can run and keep running, so a notebook
+here configures a method, explains why it is configured that way, and moves on. For the families
+both editions cover, among them linear models, trees and gradient boosting, clustering,
+dimensionality reduction and the basic network architectures, the second edition is where they are
+taught; the methods this edition adds are only here. The
+[primers](https://ml4trading.io/primer/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_reading_path)
+cover the surrounding statistics one page per concept, which is why the book itself does not reprint
+the technique material now available everywhere.
+
 ### Nine Case Studies
 
 The structural centerpiece of the third edition is **[nine case studies](case_studies/)** that run the length of the
 book. ETFs, crypto
 perpetuals, intraday equities, options, FX, futures, and equity factor panels are each carried through the *same*
-pipeline — from raw data and labels to features, models, backtests, costs, risk overlays, and a final deployment
+pipeline, from raw data and labels to features, models, backtests, costs, risk overlays, and a final deployment
 assessment. One disciplined process applied to nine very different markets shows where it works, where it breaks, and
 why.
 
@@ -91,76 +147,51 @@ why.
 | [S&P 500 Options](case_studies/sp500_options/)                          | Options            | Daily     | Options-only strategies (straddles, delta-hedged positions)                  |
 | [US Equities](case_studies/us_equities_panel/)                          | Equities           | Daily     | Broad cross-section of US stocks with classic factor exposures               |
 
-### Companion Resources
-
-The [companion website](https://ml4trading.io) carries three things the chapters
-lean on but do not reprint.
-
-- **[112 primers](https://ml4trading.io/primer/)** are free, open explainers, one
-  page per concept, covering what a chapter assumes you already know: limit order
-  book mechanics, bitemporal data models, fractional differencing, multiple
-  testing in factor research, conformal prediction, the deflated Sharpe ratio,
-  hierarchical risk parity, Almgren-Chriss execution, walk-forward validation.
-  Nothing to install and nothing to sign up for.
-- **[61 agent skills](https://ml4trading.io/skills/)** are task recipes for coding
-  agents, each carrying the same guards against lookahead bias, leakage, and
-  multiple testing that the task needs when a person does it by hand. They span
-  the research loop: building bars and triple-barrier labels, feature selection,
-  purged walk-forward CV, cost models and tear sheets, position sizing, kill
-  switches, live monitoring. Browsing the catalog is free; opening a skill's
-  detail requires a website account.
-- **[Six Python libraries](https://ml4trading.io/libraries/)** carry the pipeline
-  the notebooks are built on, one per stage of the workflow. They are listed
-  below and each is documented and usable on its own.
-
 ---
 
-## The ML4T Libraries
+## Courses and Workshops
 
-The notebooks are built on six production Python packages, each documented and usable on its own — one per stage of
-the workflow:
-
-| Library                                                     | Stage      | What it does                                                                   |
-|-------------------------------------------------------------|------------|--------------------------------------------------------------------------------|
-| [`ml4t-data`](https://ml4trading.io/docs/data/)             | Data       | Unified market-data acquisition from 19+ providers behind one interface        |
-| [`ml4t-engineer`](https://ml4trading.io/docs/engineer/)     | Signal     | Features, labels, alternative bars, and leakage-safe dataset preparation       |
-| [`ml4t-models`](https://ml4trading.io/docs/models/)         | Models     | Finance-native latent factors, SDFs, direct prediction, and portfolio learning |
-| [`ml4t-diagnostic`](https://ml4trading.io/docs/diagnostic/) | Evaluation | Feature validation, strategy diagnostics, and the Deflated Sharpe Ratio        |
-| [`ml4t-backtest`](https://ml4trading.io/docs/backtest/)     | Strategy   | Event-driven backtesting with realistic execution                              |
-| [`ml4t-live`](https://ml4trading.io/docs/live/)             | Deployment | Production trading with broker integrations                                    |
-
----
-
-## Courses, Workshops, and Free Lessons
+Live cohorts, one-day workshops, and free sessions, all scheduled on
+[Maven](https://maven.com/stefan-jansen?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_resources_stefan_jansen). The listing below is generated daily from that schedule.
 
 <!-- offerings:all start -->
-**Cohorts and workshops.** Live, scheduled, and worked through with direct feedback on your own research.
+### Machine Learning for Trading
 
-| Starts | Offering | What you leave with |
-|--------|----------|---------------------|
-| Sep 16 – Dec 2, 2026 | [ML for Trading: From Research to Production](https://maven.com/stefan-jansen/research-to-production) | Take one research idea from a question to a costed, monitored strategy, with the evidence trail that makes the result checkable. |
-| Sep 26, 2026 | [Engineering a Multi-Agent Forecasting System](https://maven.com/stefan-jansen/agent-engineering) | Build a multi-agent forecasting system whose reasoning is auditable end to end. |
-| Oct 10, 2026 | [ML for Trading in the Age of AI Agents](https://maven.com/stefan-jansen/ml4t-ai-agents) | Run the whole ML for Trading workflow once, end to end, in a single session. |
-| Oct 24, 2026 | [Loop Engineering: Reliable Work From Coding Agents](https://maven.com/stefan-jansen/loop-engineering) | Get reliable work out of coding agents: harness design, verification, and recovery from a bad run. |
+The workflow this repository implements, taught end to end.
 
-**Free live sessions.** Thirty minutes to an hour, no cost, recording sent to everyone who registers.
+| When | Offering | What you leave with |
+|------|----------|---------------------|
+| Self-paced | [Foundations](https://maven.com/stefan-jansen/ml4t-foundations?utm_source=github&utm_medium=readme&utm_campaign=foundations_self_paced&utm_content=readme_offering_ml4t_foundations) | Build the ML for Trading pipeline yourself, end to end, and the evidence to say what it does and does not establish. |
+| Jan 30, 2027 | [ML for Trading in the Age of AI Agents](https://maven.com/stefan-jansen/ml4t-ai-agents?utm_source=github&utm_medium=readme&utm_campaign=trading_workshop_20270130&utm_content=readme_offering_ml4t_ai_agents) | Work through an ETF strategy from idea to a realistic trading simulation. |
+| Feb 11 – Apr 29, 2027 | [Research to Production](https://maven.com/stefan-jansen/research-to-production?utm_source=github&utm_medium=readme&utm_campaign=r2p_20270211&utm_content=readme_offering_research_to_production) | Take one research idea from a question to a costed, monitored strategy, with the evidence trail that makes the result checkable. |
 
-| When | Session |
-|------|---------|
-| Wed, Sep 30, 11:00 AM ET / 15:00 UTC | [How to Be Productive with Coding Agents, Beyond Code](https://maven.com/p/efe730) |
-| Wed, Oct 7, 11:00 AM ET / 15:00 UTC | [How AI Agents Change the ML for Trading Workflow](https://maven.com/p/222e36) |
-| Wed, Nov 4, 11:00 AM ET / 16:00 UTC | [Why Multi-Agent Systems Break, and How To Fix It](https://maven.com/p/393eee) |
+**Free live sessions**, with the recording sent to everyone who registers: [Build ML for Trading Strategies with AI Agents](https://maven.com/p/f4e7f5?utm_source=github&utm_medium=readme&utm_campaign=lesson_f4e7f5&utm_content=readme_lesson_f4e7f5) (Thu, Jan 21, 11:00 AM ET / 16:00 UTC)
 
-*Between cohorts, the [**Insights** newsletter](https://insights.ml4trading.io/) covers the same ground weekly, source by source.*
+**Recent sessions**, recording free on registration: [ML for Trading, 3rd Edition: From Data to AI Agents](https://maven.com/p/71e502?utm_source=github&utm_medium=readme&utm_campaign=lesson_71e502&utm_content=readme_recording_71e502) (Dec 23) · [Open-Source Tools for ML Trading Research](https://maven.com/p/bb56cd?utm_source=github&utm_medium=readme&utm_campaign=trading_ll_20261125&utm_content=readme_recording_bb56cd) (Nov 25)
+
+### Agentic systems
+
+Designing multi-agent systems whose reasoning can be audited.
+
+| When | Offering | What you leave with |
+|------|----------|---------------------|
+| Feb 6, 2027 | [Agent Engineering: Build, Evaluate, and Deploy AI Agents](https://maven.com/stefan-jansen/agent-engineering?utm_source=github&utm_medium=readme&utm_campaign=agent_workshop_20270206&utm_content=readme_offering_agent_engineering) | Go from agent fundamentals to a live multi-agent system, with an evaluation harness that says whether it works. |
+
+**Free live sessions**, with the recording sent to everyone who registers: [How to Build AI Agents with ReAct, Reflection and Planning](https://maven.com/p/c08373?utm_source=github&utm_medium=readme&utm_campaign=lesson_c08373&utm_content=readme_lesson_c08373) (Thu, Jan 7, 11:00 AM ET / 16:00 UTC)
+
+**Recent sessions**, recording free on registration: [How to Evaluate AI Agents: From Traces to Release Decisions](https://maven.com/p/1829d6?utm_source=github&utm_medium=readme&utm_campaign=lesson_1829d6&utm_content=readme_recording_1829d6) (Dec 10)
+
+*Between cohorts, the [**Insights** newsletter](https://insights.ml4trading.io/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_resources_home) covers the same ground weekly, source by source.*
 <!-- offerings:all end -->
 
 ---
 
-## The Book, Chapter by Chapter
+## The Code, Chapter by Chapter
 
-An introduction and a closing chapter bookend six workflow-aligned parts. Every
-chapter title links to its own guide, which carries the full description, the
-notebooks, and the data each one needs.
+One directory per chapter, each opening with a guide that maps the chapter's sections onto the
+notebooks that implement them and lists the data each one needs. The book carries no code listings,
+so these guides are where a chapter's implementation lives: read a chapter, then open its directory.
+An introduction and a closing chapter bookend six workflow-aligned parts.
 
 ### Introduction
 
@@ -281,6 +312,9 @@ source $HOME/.local/bin/env   # the installer's own line; puts uv on PATH here a
 uv sync
 ```
 
+Either path installs [the six libraries](#the-six-libraries) the notebooks call, so nothing else is
+needed to import `ml4t.data`, `ml4t.engineer` or any of the rest.
+
 Option B compiles several dependencies from source, `scikit-learn` among them, so it needs a C/C++
 compiler and the Python headers: `sudo apt install build-essential python3-dev` on Ubuntu, Debian
 and WSL2, `xcode-select --install` on macOS. Budget about **16 GB** of disk (11 GB environment,
@@ -338,7 +372,7 @@ on **one** of the two paths:
 # Option B, local uv. Open the tokenized URL it prints, in full.
 ML4T_DATA_PATH="${ML4T_DATA_PATH:-$PWD/data}" uv run jupyter lab
 
-# Option A, Docker. Then open http://localhost:8888 in your browser — no token.
+# Option A, Docker. Then open http://localhost:8888 in your browser, no token.
 docker compose up ml4t
 ```
 
@@ -363,8 +397,26 @@ preamble. Full details in the **[Docker environments guide](envs/README.md)**.
 | `benchmark`  | Database clients (TimescaleDB, ClickHouse, QuestDB, InfluxDB)    | Ch02 storage benchmarks |
 | `rapids`     | RAPIDS cuML + LightGBM CUDA (build locally)                      | One Ch12 GPU benchmark  |
 
-**Looking for the second edition?** It is complete and stable on the `second-edition` branch —
-`git checkout second-edition`, and everything is exactly where the book describes it.
+---
+
+## Companion Resources
+
+The [companion website](https://ml4trading.io?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_resources_home) carries two more things the chapters lean on but do not
+reprint, beside [the six libraries](#the-six-libraries) above.
+
+- **[137 primers](https://ml4trading.io/primer/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_resources_primer)** are free, open explainers, one page per concept,
+  covering what a chapter assumes you already know: limit order book mechanics, bitemporal data
+  models, fractional differencing, multiple testing in factor research, conformal prediction, the
+  deflated Sharpe ratio, hierarchical risk parity, Almgren-Chriss execution, walk-forward
+  validation. Nothing to install; reading them needs a free account.
+- **[61 agent skills](https://ml4trading.io/skills/?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_resources_skills)** are task recipes for coding agents, each
+  carrying the same guards against lookahead bias, leakage, and multiple testing that the task needs
+  when a person does it by hand. They span the research loop: building bars and triple-barrier
+  labels, feature selection, purged walk-forward CV, cost models and tear sheets, position sizing,
+  kill switches, live monitoring. Browsing the catalog is free; opening a skill's detail requires a
+  website account. The skills themselves are Markdown, Apache-2.0, and installed from
+  [`ml4t/skills`](https://github.com/ml4t/skills) by `scripts/install.sh`, which flattens them into
+  whatever directory your agent reads.
 
 ---
 
@@ -372,7 +424,7 @@ preamble. Full details in the **[Docker environments guide](envs/README.md)**.
 
 ```text
 machine-learning-for-trading/
-├── 01_process_is_edge/ … 27_systematic_edge/   27 chapters — Jupytext .py + .ipynb, each with a README
+├── 01_process_is_edge/ … 27_systematic_edge/   27 chapters, Jupytext .py + .ipynb, each with a README
 ├── case_studies/     nine datasets carried through the full pipeline (Ch6 → Ch20)
 ├── data/             download scripts and loaders for every dataset      → data/README.md
 ├── utils/            shared config, paths, styling, modeling, and CV code → utils/README.md
@@ -387,12 +439,23 @@ machine-learning-for-trading/
 
 ---
 
+## Community
+
+The ML4T Discord is where readers work through the material together: questions about a chapter or
+a case study, data and install problems, and what people are building with the six libraries.
+Live-course students get their cohort channels in the same server.
+
+[Join the Discord](https://discord.gg/Jdh9EANngc).
+
+---
+
 ## Contributing and Feedback
 
-Found an error, a broken link, or have a suggestion? Early feedback is especially valuable before the book launches.
+Found an error, a broken link, or have a suggestion? Reader corrections and questions are
+welcome, and they are what keeps this code current.
 
 - **Issues**: [open a GitHub issue](https://github.com/stefan-jansen/machine-learning-for-trading/issues)
-- **Website and contact**: [ml4trading.io](https://ml4trading.io)
+- **Website and contact**: [ml4trading.io](https://ml4trading.io?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_resources_home)
 
 ---
 
@@ -407,6 +470,6 @@ covers the code, not this file. See [data/README.md](data/README.md#attribution)
 
 <p align="center">
   <a href="https://amzn.to/4eigy2F">Get the book</a> •
-  <a href="https://ml4trading.io">ml4trading.io</a> •
+  <a href="https://ml4trading.io?utm_source=github&utm_medium=readme&utm_campaign=ml4t_resources&utm_content=readme_resources_home">ml4trading.io</a> •
   <a href="https://github.com/stefan-jansen/machine-learning-for-trading">GitHub</a>
 </p>

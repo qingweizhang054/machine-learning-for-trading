@@ -44,6 +44,16 @@
 # **Prerequisites**: the ETFs case study, which produced the predictions exported here, and
 # [`01_unified_framework_demo`](01_unified_framework_demo.ipynb) for the self-hosted
 # alternative.
+#
+# [Training-Serving Skew, Point-in-Time Joins, and Feature
+# Stores](https://ml4trading.io/primer/training-serving-skew-point-in-time-joins-and-feature-stores/)
+# covers the choice this notebook makes about where the boundary goes - which computation happens
+# offline and which happens at decision time - and why materializing predictions avoids a second
+# implementation of the feature pipeline.
+#
+# [Event-Driven Architecture and Deterministic Strategy
+# Design](https://ml4trading.io/primer/event-driven-architecture-and-deterministic-strategy-design/)
+# covers what a strategy has to keep out of its own body to run the same way on a different engine.
 
 # %% [markdown]
 # ## 1. Load Predictions from the ETFs Pipeline
@@ -331,9 +341,9 @@ print(f"  Entries: {len(qc_predictions)} dates")
 #
 # The listing is generated from that cadence rather than written out here, so
 # there is no second place for the horizon to be stated and go stale. It is the
-# same reason the horizon itself is derived: this notebook previously carried a
-# monthly rebalance in prose while the case study deployed a five-session
-# signal, and nothing in it could fail.
+# same reason the horizon itself is derived: prose carrying a monthly rebalance
+# while the case study deploys a five-session signal is wrong in a way nothing
+# in the notebook can fail on.
 
 # %%
 ALGORITHM_TEMPLATE = """class PredictionUniverseAlgorithm(QCAlgorithm):

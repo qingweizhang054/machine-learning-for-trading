@@ -32,6 +32,11 @@
 # **Prerequisites**: the case-study pipelines have populated their
 # `run_log/registry.db` files and prediction artifacts. This notebook reads
 # those immutable artifacts; it does not train models or write results.
+#
+# [Reading the Information Coefficient: Stability, ICIR, and Horizon
+# Decay](https://ml4trading.io/primer/reading-the-information-coefficient-stability-icir-and-horizon-decay/)
+# covers the statistics this comparison is made in - the per-date IC series, the difference
+# between Pearson and Spearman, and why a fold summary is not an uncertainty estimate.
 
 # %%
 """Cross-case-study synthesis of latent-factor validation results."""
@@ -413,6 +418,11 @@ def paired_daily_ic(latent: pl.DataFrame, supervised: pl.DataFrame) -> pl.DataFr
         pl.col("latent_target").rank(method="average").over("timestamp").alias("target_rank"),
     )
     return (
+        # No maintain_order: the chain ends in .sort("timestamp") and timestamp is the
+        # only group key, so it is unique after the aggregation and the sort determines
+        # the order completely. Pinning a group_by whose order is already decided reads
+        # to the next person like the Chapter 13 defect, where ten unordered group_bys
+        # permuted five rendered cells between executions, and this was never that.
         ranked.group_by("timestamp")
         .agg(
             pl.len().alias("n_obs"),
@@ -572,6 +582,8 @@ def mean_daily_score_correlation(left: pl.DataFrame, right: pl.DataFrame) -> flo
         pl.col("right_score").rank(method="average").over("timestamp").alias("right_rank"),
     )
     daily = (
+        # Same as `paired_daily_ic` above: unique key, terminal sort, and the caller
+        # takes a mean, which no ordering can move.
         ranked.group_by("timestamp")
         .agg(pl.len().alias("n_obs"), pl.corr("left_rank", "right_rank").alias("correlation"))
         .filter(pl.col("n_obs") >= 5)

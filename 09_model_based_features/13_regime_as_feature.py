@@ -53,6 +53,13 @@
 # `11_hmm_regimes` for the hidden Markov model and for the filtered-against-smoothed
 # distinction. `12_wasserstein_regimes` for the clustering alternative.
 # `06_strategy_definition/02_cv_foundations` for why the folds below carry a gap.
+#
+# [Walk-Forward Validation for Time
+# Series](https://ml4trading.io/primer/walk-forward-validation-for-time-series/) explains the fold
+# structure the regime model is refit inside, and why the gap between training and test blocks is
+# there. [Regime Models for Feature Engineering: HMMs, Markov Switching, and Distributional
+# Clustering](https://ml4trading.io/primer/regime-models-for-feature-engineering-hmms-markov-switching-and-distributional-clustering/)
+# covers the filtered probabilities the comparison consumes.
 
 # %% [markdown]
 # ## Setup
@@ -124,7 +131,8 @@ set_global_seeds(SEED)
 #
 # The target is the sum of the next `FORECAST_HORIZON` returns. It reaches that many sessions
 # into the future, which is what makes the gap in the folds below necessary: a training block
-# ending at session $t$ contains targets built from returns up to $t + 4$, so a test block
+# ending at session $t$ contains targets built from returns up to $t + 5$ (the rolling sum at
+# $t+5$, shifted back by the horizon, is $r_{t+1}+\ldots+r_{t+5}$), so a test block
 # starting at $t + 1$ would be predicting sessions its own training labels already saw.
 
 # %%

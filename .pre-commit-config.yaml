@@ -47,8 +47,26 @@ repos:
       - id: notebook-pair-sync
         name: notebook/py pair opens in JupyterLab
         language: system
-        entry: python3 .github/scripts/check_notebook_pair_sync.py
+        # `uv run`, not bare `python3`: this is the one gate here that needs a
+        # third-party import (jupytext), and the system python3 does not carry it.
+        # With bare python3 the script fell back to the `jupytext` on PATH, and a
+        # stale console script there made the gate pass pairs it never compared.
+        entry: uv run --no-sync python .github/scripts/check_notebook_pair_sync.py
         files: \.(ipynb|py)$
+
+      # A committed notebook must not carry the Plotly figure JSON beside the static
+      # image of the same figure. Plotly serializes every data point of every trace,
+      # which made 25.3 MB out of 0.03 MB of source in 01_academic_characteristics and
+      # left a reader on github.com staring at an empty pane for twenty seconds. The
+      # PNG is what every static reader shows; a reader who runs the cell gets the
+      # interactive figure back. Only outputs that carry no static image are left
+      # alone, because there the payload is the only copy of the chart.
+      # Fix: strip_plotly_json.py, then notebook_provenance.py sync-plotly <nb>.
+      - id: strip-plotly-json
+        name: no embedded Plotly JSON beside a static image
+        language: system
+        entry: python3 .github/scripts/strip_plotly_json.py --check
+        files: \.ipynb$
 
       # Sync gate: a stamped notebook must be its CURRENT .py executed in a
       # production run. Fails if any provenance-stamped .ipynb is stale (its
@@ -98,5 +116,12 @@ repos:
         name: GBM imported before scikit-learn
         language: system
         entry: python3 .github/scripts/check_openmp_import_order.py
+        pass_filenames: false
+        always_run: true
+      # Private tracker issue numbers mean nothing to a reader of this repository.
+      - id: private-tracker-refs
+        name: no tracked file cites the private issue tracker
+        language: system
+        entry: python3 .github/scripts/check_private_tracker_refs.py
         pass_filenames: false
         always_run: true

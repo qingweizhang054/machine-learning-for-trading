@@ -56,7 +56,6 @@
 # %%
 """US Firm Characteristics: Feature Engineering."""
 
-import warnings
 from datetime import date
 
 import polars as pl
@@ -80,10 +79,11 @@ from case_studies.utils.feature_engineering import (
     register_frame,
     warmup_audit,
 )
+from case_studies.utils.warning_policy import apply_notebook_warning_policy
 from data import load_firm_characteristics
 from utils.paths import display_path, get_case_study_dir
 
-warnings.filterwarnings("ignore")
+apply_notebook_warning_policy()
 
 CASE_DIR = get_case_study_dir("us_firm_characteristics")
 FEATURES_DIR = CASE_DIR / "features"
@@ -233,11 +233,11 @@ print(f"Released characteristics consumed: {len(RELEASED)}")
 # high when the market prices a firm below what its accounts say it owns. `CF2P` is cash flow over
 # price and `E2P` earnings over price, the same question asked of two different accounting lines.
 # `PROF` is gross profitability and `ROE` return on equity, two ways of asking how much a firm earns
-# on what it holds. `LME` is log market equity, which is size. `IdioVol` is the volatility of the
-# part of a firm's return that its market exposure does not explain. `r12_2` is the cumulative
-# return from twelve months back to two months back and `r12_7` from twelve back to seven: momentum
-# measured over roughly a year, both stopping short of the most recent month, which tends to
-# reverse rather than continue.
+# on what it holds. `LME` is lagged market equity, the previous month's market capitalization, which
+# is size. `IdioVol` is the volatility of the part of a firm's return that its market exposure does
+# not explain. `r12_2` is the cumulative return from twelve months back to two months back and
+# `r12_7` from twelve back to seven: momentum measured over roughly a year, both stopping short of
+# the most recent month, which tends to reverse rather than continue.
 
 # %%
 MEMBERS = {family.name: [c for c in RELEASED if family.matches(c)] for family in FAMILIES}

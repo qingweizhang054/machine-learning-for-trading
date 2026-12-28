@@ -44,6 +44,12 @@
 #
 # **Prerequisites**: Run `01_sp100_sec_download` first to download the SEC filings.
 # Requires a live Neo4j instance. Cache regeneration additionally requires an RTX-class GPU.
+#
+# [Graph Centrality as a Structural Risk
+# Signal](https://ml4trading.io/primer/graph-centrality-as-a-structural-risk-signal/) covers what
+# the concentration picture at the end of this notebook is showing - in-degree as dependence on
+# many suppliers, out-degree as a node others depend on, and betweenness as the bottleneck whose
+# loss fragments the network.
 
 # %%
 """Extract supply-chain relationships from SEC 10-K filings."""
@@ -952,8 +958,7 @@ add_message_title(
     axes[0],
     "Extracted relationship classes and their shared suppliers",
     subtitle=(
-        f"{EXTRACTOR_NAME} extraction from {len(filings_df)} S&P 100 10-K filings, "
-        f"{min(years)}-{max(years)}"
+        f"{EXTRACTOR_NAME} extraction from the S&P 100 10-K filings, {min(years)}-{max(years)}"
     ),
 )
 show_with_alt(fig, RELATIONSHIP_FIGURE_ALT)

@@ -35,6 +35,12 @@
 #
 # **Prerequisites**: Run [`01_aggregate_synthesis`](01_aggregate_synthesis.ipynb) first.
 # Each case study's registry must contain Ch18 `cost_sensitivity`-stage backtests.
+#
+# [Instrument-Appropriate Transaction Cost
+# Models](https://ml4trading.io/primer/instrument-appropriate-transaction-cost-models/) covers the
+# three cost components and how they differ by instrument, which is the basis of the caveat here:
+# a per-leg basis-point sweep is the wrong model for single-name options and for intraday
+# equities, and the breakeven it reports is not comparable to the others.
 
 # %%
 """Ch20 Friction Survival — cross-case-study cost-sweep analysis from registry."""
@@ -62,8 +68,6 @@ MAX_CASE_STUDIES = 0
 
 # %%
 CS_LIST = CASE_STUDY_IDS[:MAX_CASE_STUDIES] if MAX_CASE_STUDIES else CASE_STUDY_IDS
-DEFERRED_V31_CASE_STUDIES = {"nasdaq100_microstructure"}
-ACTIVE_CS_LIST = [cs for cs in CS_LIST if cs not in DEFERRED_V31_CASE_STUDIES]
 
 # %% [markdown]
 # ## Load Cost Sweep Results from Registry
@@ -74,20 +78,29 @@ ACTIVE_CS_LIST = [cs for cs in CS_LIST if cs not in DEFERRED_V31_CASE_STUDIES]
 # the signal, allocation, and risk-overlay stages --
 # so the breakeven measured here is the cost survival of the strategy the
 # chapter actually deploys, not of whichever allocator happened to be best
-# at zero cost. NASDAQ-100 is excluded from the v3.0 cross-case cost surface:
-# its bounded active scope has no corrected cost grid for its selection, so that broad
-# regeneration is deferred to v3.1 rather than mixed with historical timing.
+# at zero cost.
+#
+# A case study can hold cost-sensitivity backtests and still draw no curve here, because
+# the sweep has to sit on the carrier's own training lineage *and* run the carrier's own
+# strategy. The loader reports which check dropped each one, printed below the load, so an
+# absence from the charts can be read rather than guessed at.
 
 # %%
-costs_df = load_carrier_cost_curves(ACTIVE_CS_LIST)
-print("Deferred to v3.1: NASDAQ-100 timing-corrected broad carrier cost grid")
+loaded = load_carrier_cost_curves(CS_LIST)
+costs_df = loaded.curves
+_exclusions = loaded.exclusion_lines()
 
 if costs_df.is_empty():
+    # The reasons go into the refusal rather than after it. Every case study being excluded is
+    # the state that most needs them - a clean clone with no registries reaches it - and the
+    # loader has already established each one.
     msg = "No Ch18 cost-sensitivity backtests found for any deployed carrier"
-    raise RuntimeError(msg)
+    raise RuntimeError("\n".join([msg, *_exclusions]) if _exclusions else msg)
 
 n_cs = costs_df["case_study"].n_unique()
 print(f"Loaded {len(costs_df)} carrier cost-sweep entries across {n_cs} case studies")
+for _line in _exclusions:
+    print(_line)
 costs_df.head(5)
 
 # %% [markdown]
@@ -306,7 +319,6 @@ for bar, row in zip(bars, summary.iter_rows(named=True), strict=False):
 # Headroom so the breakeven annotation on the widest bar (FX) is not clipped.
 ax.set_xlim(right=max(summary["drag_pct"]) * 1.28)
 
-fig.tight_layout()
 show_with_alt(
     fig,
     "Horizontal bars giving the percentage of gross Sharpe consumed by each case "
@@ -347,7 +359,6 @@ ax.set_title("Breakeven Cost Thresholds — Higher Is More Robust")
 legend_handles = [Patch(facecolor=freq_colors[f], label=f) for f in freq_order if f in freq_colors]
 ax.legend(handles=legend_handles, loc="lower right", title="Cadence")
 
-fig.tight_layout()
 show_with_alt(
     fig,
     "Horizontal bars of the breakeven per-leg cost for each case study, ordered "
@@ -401,7 +412,6 @@ for cs_id in best_alloc_map:
     if _c is not None:
         ax.axvline(_c, color="gray", alpha=0.25, linewidth=0.8, linestyle=":")
 
-fig.tight_layout()
 show_with_alt(
     fig,
     "Line chart of Sharpe against per-leg cost in basis points, one line per "
@@ -577,7 +587,6 @@ if not summary.is_empty():
         framealpha=0.9,
     )
 
-    fig.tight_layout()
     show_with_alt(
         fig,
         "Log-log scatter of breakeven cost against assumed relative turnover, one "
@@ -605,8 +614,8 @@ display(
             for r in _reg.iter_rows(named=True)
         )
         + ".\n\nThe cadences present here span a narrow part of the range the "
-        "chart is drawn for. The high-frequency corner is empty: NASDAQ-100 is "
-        "excluded pending a corrected carrier cost grid, and the other "
+        "chart is drawn for. The high-frequency corner is empty: NASDAQ-100's "
+        "cost sweep ran a different strategy from its carrier, and the other "
         "sub-daily case studies have no cost sweep. Nothing here tests whether "
         "turnover or signal strength sets the breakeven, because the case "
         "studies that would separate them are the ones missing."
@@ -636,10 +645,19 @@ display(
 #
 # ## Known Limitations
 #
-# - Only case studies with a selected configuration cost sweep appear. NASDAQ-100 is excluded by
-#   `DEFERRED_V31_CASE_STUDIES` pending a corrected cost grid, and the rest have
-#   no sweep because their registries are being rebuilt. The loaded count is
-#   printed at the top.
+# - Only case studies whose *carrier* has a cost sweep appear. The loaded count and
+#   one line per absent case study are printed at the top, so which check dropped a
+#   case study is read off the run rather than reconstructed by hand. A case study can
+#   hold cost-sensitivity backtests and still be absent, because the sweep has to sit
+#   on the deployed carrier's own training lineage and run the carrier's own strategy.
+#   Three are absent and each fails a different check. ETFs' carrier lineage carries no
+#   cost sweep at all. S&P 500 Options has eight cost rows on its carrier's lineage,
+#   all of them an `equal_weight_top_k` + `score_weighted` series rather than the
+#   carrier. NASDAQ-100 has 24 on its carrier's lineage, all of them `equal_weight_top_k`
+#   - the instrument its pass-1 ranking uses - while its carrier is a
+#   `slot_persistent_signal_exit` strategy. All three absences are properties of what
+#   was swept rather than of this chapter: a carrier with no cost sweep of its own has
+#   no cost curve to draw.
 # - The sweep applies one proportional per-leg cost to every trade. Real costs
 #   vary with size, with the instrument, and with the state of the book, and the
 #   spread realism section is where that assumption is checked rather than

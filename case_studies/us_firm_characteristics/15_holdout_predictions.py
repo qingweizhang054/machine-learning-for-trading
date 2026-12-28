@@ -47,15 +47,12 @@
 # %%
 """US Firm Characteristics: Holdout Predictions."""
 
-import warnings
-
 import polars as pl
-
-warnings.filterwarnings("ignore")
 
 from case_studies.research import open_study
 from case_studies.research.holdout import build_holdout_training_spec
 from case_studies.research.models import reconstruct_locked_model_request
+from case_studies.utils.notebook_contracts import require_bool_parameter
 from case_studies.utils.registry import training_hash_from_spec
 from case_studies.utils.registry.maintenance import delete_prediction_generation
 from case_studies.utils.strategy_analysis import (
@@ -63,7 +60,10 @@ from case_studies.utils.strategy_analysis import (
     registered_holdout_generations,
     resolve_solvent_carrier,
 )
+from case_studies.utils.warning_policy import apply_notebook_warning_policy
 from utils.paths import get_case_study_dir
+
+apply_notebook_warning_policy()
 
 # %% tags=["parameters"]
 CASE_STUDY_ID = "us_firm_characteristics"
@@ -248,6 +248,7 @@ if retire.unattributable:
 # refit filed under the wrong identity. Nothing owned this before - the filter here was
 # `row["refitted"]`, which made exactly these rows invisible to the refusal and to
 # everything after it.
+require_bool_parameter("REPLACE_HOLDOUT", REPLACE_HOLDOUT)
 if retire.not_out_of_sample and not REPLACE_HOLDOUT:
     raise RuntimeError(
         "the holdout window carries prediction sets whose training runs declare a CV split "

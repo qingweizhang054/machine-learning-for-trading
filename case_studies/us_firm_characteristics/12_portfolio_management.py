@@ -136,7 +136,7 @@ prices = load_backtest_prices_for(CASE_STUDY_ID, LABEL, split="validation", max_
 # `MAX_SYMBOLS` reduces the price panel, and until the run says so in its own specification
 # that reduction did not reach `backtest_hash`: a reduced run and the full run over the same
 # predictions hashed alike, so the second was served the first's result and the reduction
-# bought nothing (ml4t/agent-workspace#911). Declaring it here, before anything is hashed,
+# bought nothing. Declaring it here, before anything is hashed,
 # gives a reduced run an identity of its own; `run_backtest` checks the panel against the
 # declaration and narrows the predictions to it, so the sweep ranks the cross-section this
 # says it ranks and `n_assets` above describes that same set. A full run declares nothing and
@@ -153,7 +153,7 @@ if EXECUTION_TIER == "canonical" and MAX_SYMBOLS:
     raise ValueError(
         "MAX_SYMBOLS narrows the universe this run trades, which makes it a different "
         "portfolio from the declared one and gives it its own backtest identity "
-        "(ml4t/agent-workspace#911). A canonical run trades the declared universe: set "
+        ". A canonical run trades the declared universe: set "
         "MAX_SYMBOLS=0, or run under EXECUTION_TIER='preview' with a WORKSPACE."
     )
 TRADED_UNIVERSE = traded_universe_declaration(prices) if MAX_SYMBOLS else None
@@ -423,10 +423,10 @@ with pl.Config(tbl_rows=insolvency.height):
 # it dominates whatever it is averaged with - but the Sharpe is no more meaningful, and
 # ranking allocators on it would be ranking them on arithmetic none of them performed.
 #
-# An earlier version of this cell averaged over every run and disclosed that it had. That
-# is not a smaller version of this fix: a note under a table does not make the number in
-# it mean anything, and a reader following the method rather than the caveat would
-# reproduce the ranking. Where a run cannot be measured, it is counted, not averaged.
+# Averaging over every run and disclosing it under the table would not do instead: a note
+# does not make the number above it mean anything, and a reader following the method
+# rather than the caveat would reproduce the ranking. Where a run cannot be measured, it
+# is counted, not averaged.
 #
 # `insolvent` is therefore the column to read first. An allocator whose average is taken
 # over the few paths that survived is not being compared on the same footing as one whose

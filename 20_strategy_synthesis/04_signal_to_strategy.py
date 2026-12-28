@@ -36,6 +36,14 @@
 # **Book Reference**: Chapter 20, Section 20.4 (From signals to strategies)
 #
 # **Prerequisites**: Run [`01_aggregate_synthesis`](01_aggregate_synthesis.ipynb) first.
+#
+# [From Information Coefficient to Information
+# Ratio](https://ml4trading.io/primer/from-information-coefficient-to-information-ratio/) states
+# the Fundamental Law relation this notebook measures the realized version of, and explains why
+# breadth counts independent bets rather than positions. [Holdout Decay and Failure-Mode
+# Diagnosis](https://ml4trading.io/primer/holdout-decay-and-failure-mode-diagnosis/) covers
+# whether a translation that worked on validation persisting is the right question to ask of the
+# holdout column.
 
 # %%
 """Ch20 Translation to Strategy — IC-to-Sharpe gap with holdout closure."""
@@ -176,7 +184,6 @@ ax.set_xticklabels(["Validation", "Holdout"])
 ax.set_ylabel("Sharpe of the selected configuration")
 ax.set_title("The same configuration, before and after the holdout")
 
-fig.tight_layout()
 show_with_alt(
     fig,
     "Left: holdout IC against holdout Sharpe for each selected configuration, "
@@ -435,7 +442,6 @@ handles = [
 ]
 if handles:
     ax.legend(handles=handles, loc="upper right", fontsize=8, title="Cadence")
-fig.tight_layout()
 show_with_alt(
     fig,
     "Box plots of signal-stage Sharpe, one box per case study with a registered "
@@ -535,7 +541,6 @@ if _unmeasured.height:
         + "\nnot shown, no backtested variants: "
         + ", ".join(_unmeasured["case_study"].to_list())
     )
-fig.tight_layout()
 show_with_alt(
     fig,
     "Horizontal bars giving, for each case study with backtested variants, the "

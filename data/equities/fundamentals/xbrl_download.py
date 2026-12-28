@@ -13,12 +13,28 @@ canonical parquet that Chapter 4 NB 04 (`04_sec_xbrl_fundamentals.py`)
 and any downstream factor notebook can consume via the
 `load_sec_xbrl_fundamentals()` loader.
 
+Frames returns each fact as it appears in the *latest* filing reporting
+that period, so one row's facts routinely come from several filings: the
+balance sheet from the timely original, the income statement from a
+comparative filed up to a year later. A row is therefore dated by the
+last of its facts - the date everything in it was public. Dating it by
+any earlier filing would publish a restated number under an earlier
+date, which is lookahead.
+
+Only facts from filings that carry financial statements are kept: 10-K,
+10-Q, 20-F, 40-F, their transition reports, 8-K (which carries recast
+statements) and the amendments of each. A proxy statement's pay-versus-
+performance table also tags NetIncomeLoss, and Frames hands it back as the
+latest value for its period when it is the latest filing to report one;
+SEC users have measured those facts 1000x off the 10-K's. A dropped fact
+leaves its concept null, and the row is dated by the facts that remain.
+
 Output layout under `$ML4T_DATA_PATH/equities/fundamentals/xbrl/`:
 
     fundamentals.parquet                 joined panel (all requested
                                          concepts × CIKs × quarters)
     filing_dates/CIK{cik}.parquet        per-CIK accession → filing_date
-                                         cache (avoids re-hitting
+                                         and form cache (avoids re-hitting
                                          Submissions API on re-runs)
 
 Schema of ``fundamentals.parquet``:
@@ -29,8 +45,10 @@ Schema of ``fundamentals.parquet``:
     cik                   int
     entity_name           SEC's reported entity name
     fiscal_quarter_end    date  (XBRL "end" field)
-    announcement_date     date  (filing date from Submissions API)
-    accession             str   (SEC accession number)
+    announcement_date     date  (filing date of the LAST fact in the row;
+                          see below)
+    accession             str   (the accession that announcement_date
+                          came from)
     <concept>_lower       one numeric column per fetched concept
                           (e.g. `assets`, `revenues`, `netincomeloss`)
 
@@ -68,6 +86,7 @@ from utils.downloading import resolve_data_dir
 
 XBRL_FRAMES_URL = "https://data.sec.gov/api/xbrl/frames/{taxonomy}/{concept}/{unit}/{period}.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik_padded}.json"
+SUBMISSIONS_BASE_URL = "https://data.sec.gov/submissions/"
 HEADERS = {"User-Agent": "ML4T Book stefan@ml4trading.io"}
 
 REQUEST_TIMEOUT = 30
@@ -87,7 +106,7 @@ DEFAULT_CIK_TO_TICKER: dict[int, str] = {
     19617: "JPM",
     200406: "JNJ",
     1403161: "V",
-    732717: "COST",
+    732717: "T",
     1800: "ABT",
     2488: "AMD",
     886982: "GS",
@@ -119,6 +138,17 @@ DEFAULT_DURATION_CONCEPTS: list[str] = [
 ]
 
 DEFAULT_CONCEPTS: list[str] = DEFAULT_INSTANT_CONCEPTS + DEFAULT_DURATION_CONCEPTS
+
+# The forms whose XBRL facts are financial statements. 8-K is here because a
+# company recasting prior periods (after a segment change, say) files the recast
+# statements on one; measured 2026-12-08, the eight 8-K facts in the default
+# 2022-2024 panel all equal the 10-K's values. Everything else that carries XBRL
+# (proxy statements, registration statements) is dropped.
+_STATEMENT_FORMS = ["10-K", "10-Q", "10-KT", "10-QT", "20-F", "40-F", "8-K"]
+STATEMENT_FORMS: frozenset[str] = frozenset(_STATEMENT_FORMS + [f"{f}/A" for f in _STATEMENT_FORMS])
+
+# Suffix of the column that records which accession supplied a concept's value.
+ACCN_SUFFIX = "__accn"
 DEFAULT_YEARS: list[int] = [2022, 2023, 2024]
 
 
@@ -147,39 +177,112 @@ def _fetch_xbrl_frame(
         return []
 
 
-def _fetch_filing_dates(cik: int) -> dict[str, str]:
-    """Fetch accession → filing_date map for one CIK via Submissions API."""
-    url = SUBMISSIONS_URL.format(cik_padded=str(cik).zfill(10))
+def _get_json(url: str) -> dict | None:
+    """GET one Submissions JSON document, or None if it cannot be read."""
     try:
         resp = requests.get(url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
         if resp.status_code != 200:
-            return {}
-        data = resp.json()
+            return None
+        return resp.json()
     except (requests.RequestException, ValueError):
-        return {}
-    filings = data.get("filings", {}).get("recent", {})
-    accessions = filings.get("accessionNumber", [])
-    dates = filings.get("filingDate", [])
-    return dict(zip(accessions, dates, strict=False))
+        return None
 
 
-def _load_cached_filing_dates(cache_dir: Path, cik: int) -> dict[str, str] | None:
+def _fetch_filings(cik: int) -> pl.DataFrame:
+    """Fetch accession, filing_date and form for one CIK via Submissions API.
+
+    The API splits a filer's history: the most recent filings sit in
+    `filings.recent`, and everything older is paged into the additional
+    documents listed under `filings.files`. A large-cap filer overflows
+    `recent` within a couple of years, so reading it alone leaves older
+    accessions unresolvable — which surfaces downstream as a null
+    `announcement_date` and a row an as-of query silently drops. Measured
+    2026-10-12 on the default 20 CIKs over 2022-2024: 53 of the 312
+    accessions the grid needs are outside `recent`, and all 312 resolve
+    once the paged documents are read.
+    """
+    data = _get_json(SUBMISSIONS_URL.format(cik_padded=str(cik).zfill(10)))
+    if data is None:
+        return _filings_frame([], [], [])
+
+    filings = data.get("filings", {})
+    blocks = [filings.get("recent", {})]
+    for page in filings.get("files", []):
+        name = page.get("name")
+        if not name:
+            continue
+        time.sleep(RATE_LIMIT_S)
+        older = _get_json(f"{SUBMISSIONS_BASE_URL}{name}")
+        if older is not None:
+            blocks.append(older)
+
+    accessions, dates, forms = [], [], []
+    for block in blocks:
+        n = len(block.get("accessionNumber", []))
+        accessions += block.get("accessionNumber", [])
+        dates += block.get("filingDate", [None] * n)
+        forms += block.get("form", [None] * n)
+    return _filings_frame(accessions, dates, forms).unique("accession", keep="first")
+
+
+def _filings_frame(accessions: list, dates: list, forms: list) -> pl.DataFrame:
+    return pl.DataFrame(
+        {"accession": accessions, "filing_date": dates, "form": forms},
+        schema={"accession": pl.String, "filing_date": pl.String, "form": pl.String},
+    )
+
+
+def _load_cached_filings(cache_dir: Path, cik: int) -> pl.DataFrame | None:
+    """The cached filings, or None if absent or written before forms were recorded."""
     path = cache_dir / f"CIK{cik}.parquet"
     if not path.exists():
         return None
     df = pl.read_parquet(path)
-    return dict(zip(df["accession"].to_list(), df["filing_date"].to_list(), strict=True))
+    if "form" not in df.columns:
+        return None
+    return df.select("accession", "filing_date", "form")
 
 
-def _save_cached_filing_dates(cache_dir: Path, cik: int, mapping: dict[str, str]) -> None:
+def _save_cached_filings(cache_dir: Path, cik: int, filings: pl.DataFrame) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
-    path = cache_dir / f"CIK{cik}.parquet"
-    pl.DataFrame(
-        {
-            "accession": list(mapping.keys()),
-            "filing_date": list(mapping.values()),
-        }
-    ).write_parquet(path)
+    filings.write_parquet(cache_dir / f"CIK{cik}.parquet")
+
+
+def _load_filings(
+    needed: dict[int, set[str]], cache_dir: Path, force_refresh: bool = False
+) -> pl.DataFrame:
+    """Accession, filing_date and form for every filing of every CIK in `needed`.
+
+    `needed` maps each CIK to the accessions the panel's facts came from. A
+    cache that lacks one of them predates that filing and is fetched again;
+    reusing it would leave the filing's form unknown.
+    """
+    frames = []
+    print(f"  Filings for {len(needed)} CIK(s):")
+    for i, (cik, accessions) in enumerate(sorted(needed.items()), 1):
+        cached = _load_cached_filings(cache_dir, cik)
+        if not force_refresh and cached is not None and accessions <= set(cached["accession"]):
+            print(f"    [{i}/{len(needed)}] CIK {cik}: cached ({cached.height} filings)")
+            frames.append(cached)
+            continue
+
+        fetched = _fetch_filings(cik)
+        time.sleep(RATE_LIMIT_S)
+        print(f"    [{i}/{len(needed)}] CIK {cik}: fetched ({fetched.height} filings)")
+        # A failed or partial fetch must not lose what the cache already knew.
+        merged = (
+            fetched
+            if cached is None
+            else pl.concat([fetched, cached]).unique("accession", keep="first")
+        )
+        if fetched.height:
+            _save_cached_filings(cache_dir, cik, merged)
+        if merged.height:
+            frames.append(merged)
+
+    if not frames:
+        return _filings_frame([], [], [])
+    return pl.concat(frames).unique("accession", keep="first")
 
 
 def _build_fundamentals(
@@ -189,7 +292,17 @@ def _build_fundamentals(
     years: list[int],
     verbose: bool = False,
 ) -> pl.DataFrame:
-    """Fetch all requested concept/quarter pairs, filter to target CIKs."""
+    """Fetch all requested concept/quarter pairs, filter to target CIKs.
+
+    One record per (cik, period_end), carrying every concept reported for
+    that period and, in `<concept>__accn`, the accession that supplied it.
+    The Frames API returns each fact as it appears in the *latest* filing
+    reporting that period, so a quarter's facts routinely arrive from
+    several filings: the balance sheet from the timely original and the
+    income statement from a later comparative. Keeping each fact's
+    accession lets `_drop_non_statement_facts` judge it by its form and
+    `_add_filing_dates` date the row by the last of what remains.
+    """
     # (cik, period_end) → record dict accumulating concepts per (cik, quarter)
     records: dict[tuple[int, str], dict] = {}
 
@@ -217,10 +330,10 @@ def _build_fundamentals(
                         "cik": cik,
                         "entity_name": r.get("entityName"),
                         "period_end": r.get("end"),
-                        "accession": r.get("accn"),
                     },
                 )
                 rec[concept.lower()] = r.get("val")
+                rec[concept.lower() + ACCN_SUFFIX] = r.get("accn")
                 items += 1
 
         duration_period = f"CY{year}Q{quarter}"
@@ -240,10 +353,10 @@ def _build_fundamentals(
                         "cik": cik,
                         "entity_name": r.get("entityName"),
                         "period_end": r.get("end"),
-                        "accession": r.get("accn"),
                     },
                 )
                 rec[concept.lower()] = r.get("val")
+                rec[concept.lower() + ACCN_SUFFIX] = r.get("accn")
                 items += 1
 
         print(f" ({items} items)")
@@ -251,46 +364,149 @@ def _build_fundamentals(
     if not records:
         return pl.DataFrame()
 
-    return pl.DataFrame(list(records.values()))
+    return pl.DataFrame(list(records.values()), infer_schema_length=None)
 
 
-def _add_filing_dates(
-    df: pl.DataFrame,
-    cache_dir: Path,
-    force_refresh: bool = False,
-) -> pl.DataFrame:
+def _needed_accessions(df: pl.DataFrame) -> dict[int, set[str]]:
+    """CIK -> the accessions that supplied the panel's facts."""
+    accn_cols = [c for c in df.columns if c.endswith(ACCN_SUFFIX)]
+    pairs = (
+        df.select("cik", pl.concat_list(accn_cols).alias("accn"))
+        .explode("accn")
+        .drop_nulls()
+        .unique()
+    )
+    needed: dict[int, set[str]] = {}
+    for cik, accn in pairs.iter_rows():
+        needed.setdefault(cik, set()).add(accn)
+    return needed
+
+
+def _drop_non_statement_facts(
+    df: pl.DataFrame, filings: pl.DataFrame
+) -> tuple[pl.DataFrame, int, int]:
+    """Null every fact not known to come from a filing with financial statements.
+
+    Returns the panel, the number of facts dropped because their filing's form
+    carries no statements, and the number dropped because Submissions does not
+    list their filing, so its form is unknown. An unknown form is dropped: a
+    proxy statement filed after the filing cache was written looks exactly like
+    one. Replaces the per-concept accession columns with `accessions`, the
+    sorted accessions of the facts that remain, which `_add_filing_dates` dates
+    the row by. A row with no fact left is dropped.
+    """
+    accn_cols = [c for c in df.columns if c.endswith(ACCN_SUFFIX)]
+    concepts = [c.removesuffix(ACCN_SUFFIX) for c in accn_cols]
+    forms = dict(zip(filings["accession"], filings["form"], strict=True))
+
+    def form(accn_col: str) -> pl.Expr:
+        return pl.col(accn_col).replace_strict(forms, default=None, return_dtype=pl.String)
+
+    def from_statement(accn_col: str) -> pl.Expr:
+        return form(accn_col).is_in(sorted(STATEMENT_FORMS)).fill_null(False)
+
+    def count(condition) -> int:
+        total = df.select(
+            pl.sum_horizontal(
+                [
+                    (pl.col(c).is_not_null() & condition(a)).cast(pl.Int64)
+                    for c, a in zip(concepts, accn_cols, strict=True)
+                ]
+            ).sum()
+        ).item()
+        return int(total or 0)
+
+    unknown = count(lambda a: form(a).is_null())
+    no_statements = count(lambda a: form(a).is_not_null() & ~from_statement(a))
+
+    kept = df.with_columns(
+        pl.when(from_statement(a)).then(pl.col(c)).otherwise(None).alias(c)
+        for c, a in zip(concepts, accn_cols, strict=True)
+    )
+    kept = kept.with_columns(
+        pl.concat_list(
+            pl.when(pl.col(c).is_not_null()).then(pl.col(a))
+            for c, a in zip(concepts, accn_cols, strict=True)
+        )
+        .list.drop_nulls()
+        .list.unique()
+        .list.sort()
+        .alias("accessions")
+    )
+    kept = kept.filter(pl.col("accessions").list.len() > 0).drop(accn_cols)
+    return kept, no_statements, unknown
+
+
+def _add_filing_dates(df: pl.DataFrame, filings: pl.DataFrame) -> pl.DataFrame:
     """Join announcement dates onto the fundamentals panel."""
     if df.is_empty():
         return df
 
-    ciks = df.select("cik").unique().to_series().to_list()
-    mapping: dict[str, str] = {}
+    if filings.is_empty():
+        return df.with_columns(
+            pl.col("accessions").list.first().alias("accession"),
+            pl.lit(None, dtype=pl.String).alias("filing_date"),
+        ).drop("accessions")
 
-    print(f"  Filing dates for {len(ciks)} CIK(s):")
-    for i, cik in enumerate(ciks, 1):
-        cached = None if force_refresh else _load_cached_filing_dates(cache_dir, cik)
-        if cached is not None:
-            print(f"    [{i}/{len(ciks)}] CIK {cik}: cached ({len(cached)} filings)")
-            mapping.update(cached)
-            continue
+    map_df = filings.select("accession", "filing_date")
 
-        dates = _fetch_filing_dates(cik)
-        time.sleep(RATE_LIMIT_S)
-        print(f"    [{i}/{len(ciks)}] CIK {cik}: fetched ({len(dates)} filings)")
-        if dates:
-            _save_cached_filing_dates(cache_dir, cik, dates)
-            mapping.update(dates)
-
-    if not mapping:
-        return df.with_columns(pl.lit(None, dtype=pl.String).alias("filing_date"))
-
-    map_df = pl.DataFrame(
-        {
-            "accession": list(mapping.keys()),
-            "filing_date": list(mapping.values()),
-        }
+    # A row's knowledge time is the date the LAST of its facts became public.
+    # Dating it by any earlier one would publish a value before it was filed:
+    # the Frames API hands back restated income-statement facts attributed to a
+    # later comparative, while the balance sheet still comes from the timely
+    # original. Measured 2026-10-12 over the default 20 CIKs, 109 of 118 paired
+    # facts came from a filing other than the one that used to date the row, and
+    # all 109 were filed later - gaps reaching twelve months. Taking the maximum
+    # is conservative: it makes every value available no earlier than it was.
+    indexed = df.with_row_index("_row")
+    resolved = (
+        indexed.select("_row", "accessions")
+        .explode("accessions")
+        .rename({"accessions": "accession"})
+        .join(map_df, on="accession", how="left")
     )
-    return df.join(map_df, on="accession", how="left")
+
+    dated = (
+        resolved.filter(pl.col("filing_date").is_not_null())
+        .sort(["_row", "filing_date", "accession"])
+        .group_by("_row", maintain_order=True)
+        .last()
+    )
+
+    # How many of the row's facts could not be dated at all. Taking the latest of
+    # only those that resolved would be worse than not dating the row: if the
+    # comparative is the one missing, the row keeps the restated value and gets the
+    # original's date, which is the lookahead this function exists to prevent. A
+    # row whose facts do not all resolve has no knowable knowledge time.
+    unresolved = (
+        resolved.group_by("_row", maintain_order=True)
+        .agg(pl.col("filing_date").null_count().alias("unresolved"))
+        .select("_row", "unresolved")
+    )
+
+    # An undated row still records an accession, so its provenance survives; the
+    # as-of query drops it on the null date.
+    fallback = (
+        resolved.sort(["_row", "accession"])
+        .group_by("_row", maintain_order=True)
+        .first()
+        .select("_row", fallback_accession="accession")
+    )
+
+    return (
+        indexed.drop("accessions")
+        .join(dated, on="_row", how="left")
+        .join(unresolved, on="_row", how="left")
+        .join(fallback, on="_row", how="left")
+        .with_columns(
+            pl.when(pl.col("unresolved") > 0)
+            .then(pl.lit(None, dtype=pl.String))
+            .otherwise(pl.col("filing_date"))
+            .alias("filing_date"),
+            pl.col("accession").fill_null(pl.col("fallback_accession")),
+        )
+        .drop("_row", "unresolved", "fallback_accession")
+    )
 
 
 def _finalize(df: pl.DataFrame, cik_to_ticker: dict[int, str]) -> pl.DataFrame:
@@ -422,8 +638,17 @@ def main() -> int:
         return 1
 
     print()
-    print("Joining filing dates…")
-    with_dates = _add_filing_dates(raw, cache_dir, force_refresh=args.force_filing_dates)
+    print("Reading filings…")
+    filings = _load_filings(
+        _needed_accessions(raw), cache_dir, force_refresh=args.force_filing_dates
+    )
+    statements, no_statements, unknown = _drop_non_statement_facts(raw, filings)
+    print(f"  Dropped {no_statements:,} fact(s) filed outside a financial statement")
+    print(f"  Dropped {unknown:,} fact(s) whose filing Submissions does not list")
+    if statements.is_empty():
+        print("No fact came from a financial statement — nothing to write.")
+        return 1
+    with_dates = _add_filing_dates(statements, filings)
 
     panel = _finalize(with_dates, DEFAULT_CIK_TO_TICKER)
 

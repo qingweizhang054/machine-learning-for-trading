@@ -133,9 +133,17 @@ if excluded_families(CASE_STUDY_ID):
 # %% [markdown]
 # ## 1. Load the allocation-stage combinations
 #
-# The overlays below are applied to the highest-scoring full-universe
-# slot-mechanism backtests from the allocation stage. Those serve as a fixed
-# base so the overlay is the only thing that varies between rows.
+# The overlays below are applied to the highest-scoring backtests from the
+# allocation stage. Those serve as a fixed base so the overlay is the only thing
+# that varies between rows.
+#
+# What that base is, stated rather than assumed: `15_portfolio_management` is the
+# only producer at this stage, and every row it registers rebalances at every
+# decision time under `equal_weight_top_k` on the full universe. It is NOT the slot
+# mechanism - that notebook strips the slots deliberately, so that the allocator
+# comparison runs on the naive every-bar baseline. So a risk rule is measured here
+# against the highest-turnover configuration the case study builds, which is the
+# one an early exit costs the most and protects the most.
 #
 # What this notebook establishes is the mechanics of position-level overlays -
 # how a stop-loss, a trailing stop and a time-based exit each reshape the
@@ -168,7 +176,7 @@ prices = load_backtest_prices_for(
 
 # `MAX_SYMBOLS` reduces the price panel and reaches `backtest_hash` through nothing, so a
 # reduced run and a full run over the same predictions hash alike and the second is served the
-# first's result (ml4t/agent-workspace#911). `14_backtest` and `15_portfolio_management` give a
+# first's result. `14_backtest` and `15_portfolio_management` give a
 # reduced run an identity of its own by declaring the traded universe into the spec they BUILD;
 # this notebook carries each surviving configuration's spec forward through
 # `ensure_backtest_spec`, which has no such parameter, so there is no identity to give one
@@ -182,7 +190,7 @@ if EXECUTION_TIER == "canonical" and MAX_SYMBOLS:
     raise ValueError(
         "MAX_SYMBOLS narrows the universe this run trades, which makes it a different "
         "portfolio from the declared one and gives it its own backtest identity "
-        "(ml4t/agent-workspace#911). A canonical run trades the declared universe: set "
+        ". A canonical run trades the declared universe: set "
         "MAX_SYMBOLS=0, or run under EXECUTION_TIER='preview' with a WORKSPACE."
     )
 

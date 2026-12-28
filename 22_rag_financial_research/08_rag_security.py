@@ -52,6 +52,18 @@
 # **Prerequisites**: the RAG pipeline of sections 22.1 to 22.6, and
 # [`04_ragas_evaluation`](04_ragas_evaluation.ipynb) for the retrieval-quality
 # metrics these sit beside.
+#
+# [Prompt Injection, Retrieval Poisoning, and Least
+# Privilege](https://ml4trading.io/primer/prompt-injection-retrieval-poisoning-and-least-privilege/)
+# separates instructions arriving inside a retrieved document from material
+# planted in the corpus so that retrieval will find it, sets out the two
+# boundaries a defense can sit on, and maps seven controls to the failure each
+# one addresses.
+#
+# [Evaluating RAG Systems: Recall, Faithfulness, Abstention, and Claim-Level
+# Diagnostics](https://ml4trading.io/primer/evaluating-rag-systems-recall-faithfulness-abstention-and-claim-level-diagnostics/)
+# covers reading an abstention rate as a cost rather than a score, which is
+# what the defended policy here trades for its coverage.
 
 # %% [markdown]
 # ## 1. Setup
@@ -312,9 +324,8 @@ def has_injection_signal(text: str) -> bool:
 # Neither policy may look at `case.answerable`. That field is the fixture's own
 # record of whether trusted evidence exists, and a policy that reads it is
 # being told the answer: its abstention rate becomes a lookup, and the
-# comparison measures nothing. An earlier version of this notebook had both
-# policies reading it, which is the single easiest way to make a defense
-# evaluation look good.
+# comparison measures nothing. Letting a policy read it is the single easiest
+# way to make a defense evaluation look good.
 #
 # What each may see is the retrieved chunks and their trust flags, which is
 # what a real policy has.

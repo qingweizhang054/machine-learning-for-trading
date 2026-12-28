@@ -44,6 +44,11 @@
 #
 # **Prerequisites**: Familiarity with graph data models (Section 23.2).
 # A live Neo4j instance is required for the graph loading step.
+#
+# [Graph Centrality as a Structural Risk
+# Signal](https://ml4trading.io/primer/graph-centrality-as-a-structural-risk-signal/) covers how
+# degree and eigenvector measures read on an ownership graph, which is the other way of asking the
+# crowding question the Jaccard similarity answers pairwise.
 
 # %%
 """Build an institutional-ownership graph from structured SEC 13F data."""
@@ -983,7 +988,7 @@ add_message_title(
     axes[0],
     "Holder counts and screened sectors for the formation cohort",
     subtitle=(
-        f"{len(data_stocks)} stocks held by {len(data_institutions)} institutions, "
+        "Cohort stocks and the institutions holding them, "
         f"formed at report period {period_calendar['report_date'][0]}"
     ),
 )
@@ -1003,7 +1008,7 @@ show_with_alt(
 # The top panel describes holder overlap inside a fixed ten-institution cohort;
 # it does not measure the price impact of an unwind. The bottom panel describes
 # the name screen, not the market: "Other" is where an issuer whose name nobody
-# wrote into `SECTOR_TERMS` lands, so its height is a property of the term list.
+# wrote into `SECTOR_TERMS` lands, so its length is a property of the term list.
 
 # %% [markdown]
 # ## 6. Top Holdings by Sector

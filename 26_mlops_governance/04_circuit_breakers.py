@@ -41,6 +41,11 @@
 # (weekly drawdown, position size, sector, volatility, spread, intraday move); each of them is
 # the same state machine with a different condition, which is the reason the state machine is
 # separated out first.
+#
+# [Drift Detection and Trigger
+# Design](https://ml4trading.io/primer/drift-detection-and-trigger-design/) covers the design
+# questions a halt rule shares with a drift trigger: where the limit goes, how long a condition
+# must persist before it fires, and what has to be true before the system is allowed to resume.
 
 # %%
 """Circuit Breakers for Trading Systems: a shared halt state machine with four independent rules."""
@@ -141,6 +146,14 @@ set_global_seeds(SEED)
 # operation into whatever tripped it and stay there until the condition tripped it again; one
 # that only closed on manual intervention would need a person awake. This one resumes, and the
 # very next observation can revoke it.
+#
+# The trial is paid for with exposure: a half-open breaker permits trading until the next
+# observation, before its own condition has been checked again, so anything the other breakers
+# allow is live in that interval. A signal known before the outcome, as the latency the latency
+# breaker below reads is, can therefore be required before the trial starts, so that the
+# timeout becomes necessary but no longer sufficient. A wrong precondition costs only another
+# timeout spent flat, which is why a noisier signal can gate entry into the trial but should
+# not decide a trip.
 
 
 # %%
@@ -954,6 +967,14 @@ event_log_df
 #   its capital and its investors, and nothing here answers it.
 # - One iteration is one trading day, so the daily-loss breaker sees a session's total move
 #   rather than the path within it. A real intraday breaker fires on the path.
+# - For the same reason the four recovery timeouts cannot be told apart here. They are 4 hours,
+#   1 hour, 30 minutes and 5 minutes, and the smallest gap between two iterations is 24 hours,
+#   so every one of them has elapsed by the next step: an OPEN breaker always attempts recovery
+#   on the following day whichever value it was given. The drawdown breaker's 31 trips above are
+#   that cycle, not its policy - SPY stayed beyond the 10% threshold for most of the window, and
+#   a breaker that re-opens the day after every recovery attempt trips about once every two days
+#   across it. The four values are written as a real deployment would set them; distinguishing
+#   them needs a simulation that steps in minutes.
 #
 # **Next**: Continue with [`05_feast_feature_store`](05_feast_feature_store.ipynb)
 # to connect these safety controls to the data-governance layer that keeps

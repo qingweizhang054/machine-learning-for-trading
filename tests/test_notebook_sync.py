@@ -89,6 +89,31 @@ def test_an_identity_bearing_override_is_production() -> None:
     assert production_parameters({"SUPERSEDES_POPULATION": "342446006141", "FORCE_RETRAIN": True})
 
 
+def test_a_candidate_set_declaration_is_production() -> None:
+    """The same shape as ``SUPERSEDES_POPULATION``, and it has to be launchable.
+
+    The supersedes gate tells a reader to declare an undeclared candidate-set generation
+    before the run that moves its members. Every freezing notebook that has already run is
+    stamped, so declaring it in source returns STALE and owes a full re-render - 44.15 h
+    across the five ``us_equities_panel`` notebooks that freeze the twelve live generations.
+    Passing it at launch is the route that costs nothing, and
+    it only exists if such a run is still production: otherwise it takes the scratch-copy
+    path and the reader-facing notebook keeps showing the run this one replaced.
+
+    The value goes unchecked here because ``candidate_set_supersedes`` withholds anything
+    that does not resolve to the tip and ``CandidateSet.create`` refuses what it did not
+    require, which is the same division of labour as the population declaration above.
+    """
+    assert production_parameters({"SUPERSEDES_SETS": {"us-equities-fwd-ret-1d-pca-v1": "live"}})
+    assert production_parameters(
+        {"SUPERSEDES_SETS": {"a-v1": "live", "a-diagnostics-v1": "live"}, "FORCE_RETRAIN": True}
+    )
+    # It declares; it cannot reduce. Beside anything that removes work the run is not
+    # production, which is what stops this admitting a reduced run through the new name.
+    assert not production_parameters({"SUPERSEDES_SETS": {"a-v1": "live"}, "MAX_SYMBOLS": 8})
+    assert not production_parameters({"SUPERSEDES_SETS": {"a-v1": "live"}, "USE_CACHE": True})
+
+
 def test_waiving_the_value_check_does_not_admit_a_reduced_run() -> None:
     """The waiver is per name, not a general relaxation.
 
@@ -560,7 +585,7 @@ def _computed_alt_cell(source_alt: str, carried: str) -> dict:
 
 
 def test_rewording_a_computed_alt_the_output_carries_is_allowed(tmp_path, monkeypatch) -> None:
-    """The case #867 was filed for.
+    """The case the alt-text-only drift rule was written for.
 
     Writing alt text against computed values is what stops a description drifting from
     its figure, and it used to cost a full re-execution to reword: the f-string was left
@@ -693,7 +718,7 @@ def test_check_reports_and_fails_a_stamp_over_an_empty_output_set(tmp_path, monk
 
     `test_every_committed_notebook_is_its_current_py` asserts `not result.hollow` over the
     real tree, which is exactly as green when nothing is hollow as when nothing can be
-    seen. ml4t/agent-workspace#301 is the failure that motivates it: two notebooks carried
+    seen. The failure that motivates it: two notebooks carried
     `production: True` over zero outputs and `check` reported clean, because the gate that
     exists to catch a render claiming a run it never made was not looking at the outputs.
 

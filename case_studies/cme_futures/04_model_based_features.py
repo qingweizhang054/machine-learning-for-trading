@@ -78,11 +78,15 @@ import plotly.graph_objects as go
 import polars as pl
 from hmmlearn.hmm import GaussianHMM
 from plotly.subplots import make_subplots
-from sklearn.cluster import KMeans
 from statsmodels.tsa.arima.model import ARIMA
 from threadpoolctl import threadpool_limits
 
 from case_studies.utils.artifact_digest import value_digest
+from case_studies.utils.artifact_quality import (
+    label_universe,
+    quality_report,
+    render_quality_report,
+)
 from case_studies.utils.temporal import (
     arima_one_step_forecast,
     filtered_state_probs,
@@ -92,14 +96,16 @@ from case_studies.utils.temporal import (
     walk_forward_feature,
     write_model_based,
 )
+from case_studies.utils.warning_policy import apply_notebook_warning_policy
 from data import load_cme_futures
+from data.futures.contracts import annualized_carry, expiry_ordered_curve
 from utils.artifact_specs import load_setup_config, resolve_label_buffer
 from utils.cv_splits import generate_cv_splits, load_evaluation_config, select_folds
 from utils.paths import get_case_study_dir
 from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, show_plotly_with_alt
 
-warnings.filterwarnings("ignore")
+apply_notebook_warning_policy()
 
 # %% [markdown]
 # ## Configuration
@@ -210,8 +216,11 @@ print(f"  carry regime burn-in {HMM_BURNIN:>4}, refit every {HMM_REFIT_EVERY:>3}
 # One row per product, expiry and session, carrying that contract's settlement price.
 # **Product** is a futures contract's underlying - corn, gold, the S&P 500 index - and
 # each product trades in several contracts at once that differ only in when they expire.
-# Those are indexed by `position`: position 0 is the contract expiring soonest, the
-# **front month**; position 1 is the one after it; position 2 the one after that.
+# Those are indexed by `position`, Databento's daily volume rank: position 0 is the most
+# traded contract, the **front month** for most of each contract's life, and positions 1
+# and 2 the next two by volume. Volume is not expiry order - around a roll the contract
+# about to expire trades second - so each row also carries its `contract_month`, and the
+# curve below is read in that order.
 
 # %%
 df = load_cme_futures(products=sorted(ALL_PRODUCTS)).rename(
@@ -484,22 +493,18 @@ show_plotly_with_alt(
 # %% [markdown]
 # ## The input all three models read: carry
 #
-# Carry is how far the front-month contract settles above the next one along, as a
-# fraction of the front price, scaled by twelve:
+# Carry is the log price of the nearer contract over the next one out, per year between
+# their expiries:
 #
-# $$c_{p,t} = 12 \times \frac{F^{(0)}_{p,t} - F^{(1)}_{p,t}}{F^{(0)}_{p,t}}$$
+# $$c_{p,t} = \frac{12}{m^{(1)}_{p,t} - m^{(0)}_{p,t}} \, \ln \frac{F^{(0)}_{p,t}}{F^{(1)}_{p,t}}$$
 #
-# where the superscript is the contract position. A trader holding the front month has to
-# replace it with the next contract before it expires, and that gap is what the
-# replacement earns or costs. It is positive in **backwardation**, where the nearer
-# contract is the dearer one, and negative in **contango**, where it is the cheaper one.
-#
-# **The twelve is a scale factor, not an annual rate.** It would turn a one-month spread
-# into a yearly one, and the four energy curves in this universe do list a contract every
-# month. The other twenty-six are on quarterly or irregular cycles, so for them twelve is
-# the wrong multiple for an annual rate and the number is not one. It is the same constant
-# for every product on every date, so it changes no ranking and no z-score; what it does
-# not deliver is a level that means the same thing on a Treasury curve as on a crude one.
+# where the superscript orders the contracts quoted that session by expiry and $m$ is the
+# contract month. A trader holding the nearer contract has to replace it with the next one
+# before it expires, and that gap is what the replacement earns or costs. It is positive in
+# **backwardation**, where the nearer contract is the dearer one, and negative in
+# **contango**, where it is the cheaper one. Dividing by the months between the two expiries
+# - one on the energy curves, three on the financial ones - makes it a yearly rate on every
+# curve, so a level means the same thing on a Treasury curve as on a crude one.
 #
 # Two derived series come out of it. **Smoothed carry** is carry averaged over
 # `CARRY_SMOOTHING` sessions, which removes the daily settlement noise the models would
@@ -518,24 +523,15 @@ show_plotly_with_alt(
 
 # %%
 def compute_carry(data: pl.DataFrame) -> pl.DataFrame:
-    """Compute carry percentage from front and deferred month prices."""
+    """Annualized carry between the two earliest-expiring contracts, smoothed and z-scored."""
     # Raw (unadjusted) close: the term-structure spread must read contemporaneous
-    # tenor levels, not the ratio-adjusted series whose levels encode roll history.
-    front = (
-        data.filter(pl.col("position") == 0)
-        .select(["product", "timestamp", "raw_close"])
-        .rename({"raw_close": "c0_price"})
+    # contract levels, not the ratio-adjusted series whose levels encode roll history.
+    carry_df = expiry_ordered_curve(data).select(
+        "product",
+        "timestamp",
+        annualized_carry(pl.col("f0"), pl.col("f1"), pl.col("m0"), pl.col("m1")).alias("carry_pct"),
     )
-    second = (
-        data.filter(pl.col("position") == 1)
-        .select(["product", "timestamp", "raw_close"])
-        .rename({"raw_close": "c1_price"})
-    )
-
-    carry_df = front.join(second, on=["product", "timestamp"], how="inner")
-    carry_df = carry_df.with_columns(
-        ((pl.col("c0_price") - pl.col("c1_price")) / pl.col("c0_price") * 12).alias("carry_pct")
-    )
+    carry_df = carry_df.drop_nulls("carry_pct")
 
     # Smoothed carry and z-score, on the windows setup.yaml declares
     carry_df = carry_df.sort(["product", "timestamp"])
@@ -626,58 +622,55 @@ def _date_lit(value) -> pl.Expr:
     return pl.lit(pd.Timestamp(value).date()).cast(_carry_ts_dtype)
 
 
-# %% [markdown]
+# %% [markdown] tags=["results"]
 # **One walk per product over the whole history, not one per period.**
 #
 # The periods do not bound this model. It re-estimates every `ARIMA_REFIT_FREQ` sessions on
 # everything up to that point, so a forecast for a session is made by weights fitted only on
 # earlier ones, whether or not a period boundary happens to sit nearby. That is the schedule
-# section A describes, and the hidden Markov model in C.3 is on one too - so the forecasts
-# are no longer replicated onto anything. One value per product and session goes into the
-# file.
+# section A describes, and the hidden Markov model in C.3 is on one too, so no forecast is
+# replicated onto anything. One value per product and session goes into the file.
 #
-# Cutting the walk per period bought nothing and cost two things. The cross-validation call
-# it used took one `n_windows` for every series and validated it against the shortest, so one
-# call per period meant one walk length per period, and RTY, listed 2017-07-10, was the
-# shortest eligible series in all five. Every other product was truncated to RTY's length,
-# the forecasts landed at the end of each window, and every period's ARIMA began in 2018
-# whatever its window was - including the period that opens in 2015. The last period's
-# training rows ended up 99.87% empty of a feature its fits declared they were using. The
-# second cost is quieter: the burn-in year was paid once per period rather than once.
+# Cutting the walk per period buys nothing and costs two things. The cross-validation call takes
+# one `n_windows` for every series and validates it against the shortest, so one call per period
+# means one walk length per period, and RTY, listed 2017-07-10, is the shortest eligible series
+# in all five. Every other product would be truncated to RTY's length, the forecasts would land
+# at the end of each window, and every period's ARIMA would begin in 2018 whatever its window
+# was - including the period that opens in 2015. The last period's training rows would be 99.87%
+# empty of a feature its fits declared they were using. The second cost is quieter: the burn-in
+# year would be paid once per period rather than once.
 #
-# Carry is not thin early. It is 99.3% non-null across all thirty products back to 2011; the
-# gap was the call shape.
+# Carry is not thin early. The two nearest-expiring contracts are both quoted on 98.5% of the
+# panel's product-sessions, for all thirty products back to 2011; the gap would be the call shape.
 #
-# One walk per product is also **cheaper than what it replaces**, which is not the usual
-# direction for a correctness fix. The five periods overlap - the most recent spans 2015 to
-# 2023, the oldest 2011 to 2019 - so the per-period design forecast the same product-dates up
-# to five times and kept one. On this panel: 86,204 forecasts against 123,870.
-
-# %% [markdown]
-# ### The order is declared, and it used to be searched for
+# One walk per product is also **cheaper than a walk per period**. The five periods overlap - the
+# most recent spans 2015 to 2023, the oldest 2011 to 2019 - so forecasting per period repeats the
+# same product-dates up to five times and keeps one. On this panel the one walk issues 86,513
+# forecasts before the holdout, one per product-session after each product's burn-in year.
 #
-# Until this notebook was standardized the order was chosen automatically at every refit, by
-# a stepwise search that picked whichever `(p, d, q)` scored best on the history available at
-# that point. It is now read from `setup.yaml`, and since that is a change to the model
-# rather than to the code around it, here is the measurement behind it.
+# ### The order is declared, not searched for
 #
-# Sampling eight refit cutoffs on each of the 30 eligible products - 240 order searches - the
-# automatic selection returned **34 distinct orders**, and **no product held a single order
-# across its own walk**. The most common, `(2,0,1)`, took 11.7% of the searches and `(2,0,2)`
-# 10.4%; the steadiest product spent 6 of its 8 cutoffs on one order and the rest moved more
-# than that.
+# The order is read from `setup.yaml` rather than chosen automatically at every refit by a
+# stepwise search over whichever `(p, d, q)` scores best on the history available at that
+# point. That is a choice about the model rather than about the code around it, so here is the
+# measurement behind it.
+#
+# Sampling eight evenly spaced refit cutoffs on each of the 30 eligible products - 240 order
+# searches with `statsforecast`'s stepwise `auto_arima` - the automatic selection returns **52
+# distinct orders**, and **no product holds a single order across its own walk**. The most
+# common, `(2,0,1)`, takes 8.3% of the searches and the next, `(2,1,2)`, 6.2%; the steadiest
+# product spends 6 of its 8 cutoffs on one order and the rest move more than that.
 #
 # An order that changes almost every month, on an expanding window of the same series, is the
 # information criterion tracking the sample rather than structure being found. It also makes
 # `arima_carry_forecast` a different quantity in every block, which is the property that
 # breaks a comparison across chapters: two products' forecasts, or the same product's in two
-# periods, were not made by the same model.
+# periods, would not be made by the same model.
 #
-# `(2,0,1)` is the modal selection, and the more parsimonious of the two orders that are
-# indistinguishable from each other. The differencing is not a search result at all: carry is
+# `(2,0,1)` is the modal selection. The differencing is not a search result at all: carry is
 # already a rolling z-score clipped to plus or minus five, so it is stationary before this
-# model reads it, and `d=0` follows from how the input is built. 199 of the 240 searches
-# agreed; the 41 that differenced it were over-differencing a bounded series.
+# model reads it, and `d=0` follows from how the input is built. 144 of the 240 searches
+# agreed; the 96 that differenced it were over-differencing a bounded series.
 
 
 # %%
@@ -719,10 +712,9 @@ def _arima_one_product(payload: tuple[str, np.ndarray, np.ndarray, int]) -> pl.D
 
 
 # %% [markdown]
-# One walk, where there used to be two. The old shape cut its input at `HOLDOUT_START` and
-# then ran a second walk across the holdout with refitting switched off, because the first
-# emitted nothing inside the holdout and a holdout evaluation downstream needs a value on
-# every one of those sessions.
+# One walk, not two. A walk cut at `HOLDOUT_START` emits nothing inside the holdout, and a
+# holdout evaluation downstream needs a value on every one of those sessions, so that shape
+# needs a second walk across the holdout with refitting switched off.
 #
 # `freeze_after` is that distinction expressed once. The walk runs over the whole series,
 # holdout sessions included, and past the last pre-holdout session it stops re-estimating and
@@ -1355,10 +1347,10 @@ def hmm_apply(fitted: tuple[GaussianHMM, np.ndarray], prefix: np.ndarray) -> np.
 
 
 # %% [markdown]
-# The seed is a constant rather than a per-block draw. It used to be `SEED + fold_idx`, one
-# seed per period, which made the five fits independent draws; there is no period to index
-# now, and a seed that moved with the block index would make consecutive estimates differ
-# for a reason that is not the data.
+# The seed is a constant rather than a per-block draw. `SEED + fold_idx`, one seed per period,
+# would make the fits independent draws; there is no period to index here, and a seed that moved
+# with the block index would make consecutive estimates differ for a reason that is not the
+# data.
 
 # %%
 hmm_series = portfolio_carry_full.sort("timestamp")
@@ -1687,7 +1679,7 @@ if len(hmm_pl) > 0:
             "the short ones included, are in the table above.</sup>"
         ),
     )
-    fig.update_yaxes(title_text="Average carry (spread x12)", row=1, col=1)
+    fig.update_yaxes(title_text="Average carry (annualized log)", row=1, col=1)
     fig.update_yaxes(title_text="P(higher-carry state)", row=2, col=1)
     fig.update_xaxes(title_text="Session", row=2, col=1)
     show_plotly_with_alt(
@@ -1823,7 +1815,7 @@ if len(hmm_param_df) > 0:
         )
     fig.add_hline(y=0.0, line_dash="dash", line_color=COLORS["neutral"], row=1, col=1)
     fig.update_annotations(font_size=13)
-    fig.update_yaxes(title_text="Average carry (spread x12)", row=1, col=1)
+    fig.update_yaxes(title_text="Average carry (annualized log)", row=1, col=1)
     fig.update_yaxes(title_text="Expected run length (sessions)", rangemode="tozero", row=1, col=2)
     fig.update_xaxes(title_text="Last session behind the estimate", row=1, col=1)
     fig.update_xaxes(title_text="Last session behind the estimate", row=1, col=2)
@@ -1842,21 +1834,22 @@ if len(hmm_param_df) > 0:
         "Two side-by-side line panels against the last session behind each estimate, running "
         "from the end of the burn-in to the start of the holdout, one point per quarterly "
         "refit. The left panel plots average carry in each state: the higher-carry state "
-        "stays above zero and the lower-carry state well below it throughout, and the two "
-        "lines never approach each other. The right panel plots one dotted line per state, "
-        "each the run length that state's own staying probability implies as 1/(1 - p). Both "
-        "stay close together, so the states differ in the carry they carry rather than in "
-        "how long they last.",
+        "sits above zero for most of the span and dips just below it around 2021 and 2022, "
+        "the lower-carry state stays well below zero throughout, and the two lines never "
+        "cross. The right panel plots one dotted line per state, each the run length that "
+        "state's own staying probability implies as 1/(1 - p). The two lines track each "
+        "other between about 50 and 155 sessions, higher before 2020 than after it, so the "
+        "states differ in the carry they carry rather than in how long they last.",
     )
 
 # %% [markdown] tags=["results"]
-# **What the re-estimation bought.** The two state averages never come close to each other
-# as the schedule rolls, so the feature keeps meaning the same thing along its whole
-# length, and the staying probabilities move within a narrow band that the table reads as
-# expected runs of roughly a trading month. Parameters that move this little across
-# thirteen years of expanding windows say the re-estimation is cheap insurance rather than
-# a source of variation in the feature - but that is a fact about this signal on this
-# universe, not a reason to skip the re-estimation on another one. The numbers themselves
+# **What the re-estimation bought.** The two state averages never cross as the schedule
+# rolls, so the feature keeps meaning the same thing along its whole length. The staying
+# probabilities stay between about 0.98 and 0.99, which the table reads as expected runs of
+# roughly two to seven months, shorter after 2020 than before it. State averages that hold
+# their order across thirteen years of expanding windows say the re-estimation is cheap
+# insurance rather than a source of variation in the feature - but that is a fact about this
+# signal on this universe, not a reason to skip the re-estimation on another one. The numbers themselves
 # are in the two table extracts above; they are not quoted here, because a run that moved
 # them would leave this paragraph describing the previous one.
 
@@ -1875,16 +1868,16 @@ if len(hmm_param_df) > 0:
 # join then attaches each family where it has a value and leaves an empty cell where it does
 # not, so nothing is invented and no row is dropped for lack of a feature.
 #
-# The grid used to be repeated once per period, and the key carried the period number, so a
-# model training on one period received the features estimated on that period's training
-# sessions. Every fitted value here is now bounded by its own estimation block instead, and
-# it is the same value whichever period later selects the row - so the grid is written once
-# and the key is `(timestamp, product, position)`.
+# The grid is written once and keyed `(timestamp, product, position)`. Repeating it once per
+# period, with the period number in the key, would hand a model training on one period the
+# features estimated on that period's training sessions. Every fitted value here is bounded by
+# its own estimation block instead, and it is the same value whichever period later selects the
+# row.
 #
-# **The upper bound has to be stated now, and under the old design it did not.** A period
-# bounded its own rows, so the artifact reached no further than the last period's evaluation
-# window whatever the price file held. The walks run over each entity's whole history
-# instead, so the grid would otherwise extend to the end of the price file - and a session
+# **The upper bound has to be stated, and a per-period grid would not need it.** A period bounds
+# its own rows, so such an artifact reaches no further than the last period's evaluation window
+# whatever the price file holds. The walks run over each entity's whole history instead, so the
+# grid would otherwise extend to the end of the price file - and a session
 # past `holdout_end` is one no stage in this case study evaluates, carrying a feature value
 # from an estimate frozen before the holdout opened. On this panel the two dates coincide
 # and the filter removes nothing, which is exactly why it is a filter and an assertion
@@ -2063,7 +2056,7 @@ holdout_counts
 # The fingerprint is what makes the record useful rather than decorative. A registry that
 # notes only which feature *names* a model was trained on cannot tell two training runs
 # apart when the names are identical and the values are not - which is exactly the
-# situation after a bug in this notebook is fixed. Two runs whose values differ get
+# situation after the code that computes them changes. Two runs whose values differ get
 # different fingerprints even when the row count and the column names match, so a
 # training run downstream can record which version of the features it read.
 #
@@ -2071,10 +2064,9 @@ holdout_counts
 # recomputes carry from them. This notebook reads no other case study file for a feature
 # value, and the record says so.
 #
-# What goes in beside it is the estimation schedule. It replaces the fold geometry the
-# sidecar used to carry, and it is the thing a reader needs in order to know what an
-# emitted value means: the fold geometry answered "which window is period 3", a question
-# the file no longer poses.
+# What goes in beside it is the estimation schedule, which is what a reader needs in order to
+# know what an emitted value means. A fold geometry in its place would answer "which window is
+# period 3", a question this file does not pose.
 
 # %%
 output_path = FEATURES_DIR / "model_based.parquet"
@@ -2402,24 +2394,20 @@ if temporal_ic:
         fig,
         "Horizontal bar chart of the average rank correlation with the next return, one bar per "
         "temporal feature, sorted from the most positive at the top to the most negative at the "
-        "bottom. Every bar is short, within a few hundredths of zero, and each carries a "
-        "Newey-West whisker several times its own length that crosses zero. "
-        + (
-            "No bar is filled, because none clears the multiplicity-corrected threshold."
-            if n_fdr_sig == 0
-            else f"{n_fdr_sig} filled bars clear the multiplicity-corrected threshold; the "
-            "hollow ones do not."
-        ),
+        "bottom. The top bar, fft_dominant_period, is the only one filled and the longest, at "
+        "about 0.03, and its Newey-West whisker stays to the right of zero. The other six are "
+        "hollow, within a few thousandths of zero, and each carries a whisker many times its "
+        "own length that crosses zero.",
     )
 else:
     print("Chart omitted: no feature produced enough sessions to measure.")
 
 # %% [markdown] tags=["results"]
-# **What the screen measured.** 38,244 front-month rows across 1285 evaluation sessions
+# **What the screen measured.** 38,262 front-month rows across 1285 evaluation sessions
 # carry a return, and 7 of the 9 features admit a ranking across products at all. The
-# average rank correlation runs from -0.031161 for `fft_energy_63d`, whose corrected
-# t-statistic is -2.102071, up to 0.016074 for `fft_dominant_period` at 1.468945. One
-# feature clears |t| > 1.96 taken on its own, and none clears Benjamini-Hochberg across
+# average rank correlation runs from -0.004028 for `fft_spectral_entropy`, whose corrected
+# t-statistic is -0.288417, up to 0.030182 for `fft_dominant_period` at 2.779028. That one
+# feature clears |t| > 1.96 taken on its own, and it also clears Benjamini-Hochberg across
 # the seven.
 #
 # Two things in the table are worth reading before the bars. The correction used 7 lags
@@ -2428,6 +2416,89 @@ else:
 # reported rather than assumed. And the outcome boundary removed 0 rows, because the
 # evaluation windows already stop short of it: it is asserted here so that it would bind
 # if the windows ever changed, not because it binds today.
+
+# %% [markdown]
+# ## What the artifact holds, and what it owes
+#
+# Two questions about the file this stage just wrote. The first is what is in each column - nulls,
+# zeros, the distance from the body of the distribution to its tail, whether anything is constant.
+# A threshold crossed there asks for a sentence of explanation and settles nothing on its own.
+#
+# The second is the one a null count cannot reach, and it matters more here than in stage 03. **A
+# fitted feature is undefined until its model has an estimation window**, so this artifact is
+# *expected* to be shorter than the panel it was estimated on - and an expectation that something
+# is missing is exactly the condition under which nobody notices how much. Coverage is therefore
+# measured against the keys the labels declare, which is the same reference stage 03 answers to,
+# so the two shortfalls can be read side by side and the part this stage adds separated from the
+# part it inherited.
+#
+# What this stage is entitled to lose is the burn-in, and it loses it at the front of each
+# contract's history. The budget below is the longest burn-in any model here declares,
+# read from the schedule rather than typed in, because a value emitted before the slowest fit has
+# its window would be a value no model produced. Everything else - a key inside a
+# contract's own span, or one after its last fitted value - is inherited from
+# the null policy stage 03 answers to or is this stage's to answer for, and the check below says which.
+
+# %%
+BURNIN_BUDGET = max(ARIMA_BURNIN, HMM_BURNIN)
+print(f"burn-in budget {BURNIN_BUDGET} settlements = the longer of the ARIMA and regime burn-ins")
+
+report = quality_report(
+    temporal_features,
+    name="model-based features",
+    key_columns=key,
+    expected=label_universe(CASE_DIR, keys=key),
+    keys=key,
+    entity=["product", "position"],
+    session="timestamp",
+    expected_missing={
+        "leading": (BURNIN_BUDGET + 1, "the longer of the ARIMA and regime burn-ins")
+    },
+)
+render_quality_report(report)
+
+# %% [markdown]
+# The burn-in declaration covers the front of each contract's history and nothing else,
+# so anything outside it is measured against what stage 03 actually offered. A fit needs rows to
+# estimate on, and a key whose window holds fewer than the burn-in requires could not have been
+# produced here whatever this stage did; a key that had them and carries no value is this stage's.
+
+# %%
+ENTITY_COLS = ["product", "position"]
+offered = pl.read_parquet(FEATURES_DIR / "financial.parquet", columns=key)
+sessions = (
+    label_universe(CASE_DIR, keys=key)
+    .select("timestamp")
+    .unique()
+    .sort("timestamp")
+    .with_row_index("i")
+)
+supply = offered.join(sessions, on="timestamp").select(*ENTITY_COLS, "i")
+# `quality_report` adds the `missing_*` keys only where there were missing keys to
+# classify, so their absence is the "nothing is missing" case and not an error.
+classified = report.get("missing_classified")
+outside = (
+    classified.filter(pl.col("where") != "leading").join(sessions, on="timestamp")
+    if classified is not None
+    else pl.DataFrame()
+)
+if outside.height:
+    depth = (
+        outside.join(supply, on=ENTITY_COLS, suffix="_src")
+        .filter(pl.col("i_src").is_between(pl.col("i") - BURNIN_BUDGET, pl.col("i") - 1))
+        .group_by([*ENTITY_COLS, "i"])
+        .len()
+    )
+    starved = outside.join(
+        depth.filter(pl.col("len") >= BURNIN_BUDGET), on=[*ENTITY_COLS, "i"], how="anti"
+    )
+    print(
+        f"outside the burn-in: {outside.height:,} missing keys, of which {starved.height:,} "
+        f"({starved.height / outside.height:.2%}) have fewer than the {BURNIN_BUDGET} rows a fit "
+        "reads behind them"
+    )
+else:
+    print("outside the burn-in: nothing missing")
 
 # %% [markdown]
 # ## Key Takeaways

@@ -42,7 +42,6 @@
 # %%
 """Ch16 backtest and signal evaluation for S&P 500 equity and option features."""
 
-import sqlite3
 import time
 
 import matplotlib.pyplot as plt
@@ -125,18 +124,27 @@ set_global_seeds(SEED)
 # injected parameter wins, otherwise the case study's own declaration.
 
 # %%
-# A preview run reads and registers in a smoke chain's own workspace, under `.preview/<case>`,
-# and `open_study` is what activates that root. Activation rewrites `ML4T_OUTPUT_DIR` for the
-# rest of the process, so it has to happen before the first `get_case_study_dir` rather than
-# beside the registry read further down: `CASE_DIR` has to already answer for the workspace.
-_preview_study = None
-if EXECUTION_TIER == "preview":
-    if not WORKSPACE:
-        raise ValueError("preview execution requires WORKSPACE")
-    _preview_study = open_study(
+# A run given a workspace reads and registers there rather than in the released case
+# directory, and `open_study` is what activates that root. Activation rewrites
+# `ML4T_OUTPUT_DIR` for the rest of the process, so it has to happen before the first
+# `get_case_study_dir` rather than beside the registry read further down: `CASE_DIR` has to
+# already answer for the workspace.
+#
+# `WORKSPACE` is read at both tiers. Reading it on the preview branch only would answer a
+# canonical run that passed one with `Study.regenerate`, registering its backtests in the
+# published store while its caller read from the workspace it asked for - no exception, no
+# warning, and an exit status saying the run had refused. A canonical run with a workspace is
+# the same full-fidelity sweep writing to that root, which is what a rehearsal against a
+# private registry needs. A preview still requires one, because a preview with no workspace
+# has nowhere of its own to write.
+_workspace_study = None
+if EXECUTION_TIER == "preview" and not WORKSPACE:
+    raise ValueError("preview execution requires WORKSPACE")
+if WORKSPACE or EXECUTION_TIER == "preview":
+    _workspace_study = open_study(
         CASE_STUDY_ID,
-        execution_tier="preview",
-        workspace=WORKSPACE,
+        execution_tier=EXECUTION_TIER,
+        workspace=WORKSPACE or None,
         entry_point="14_backtest",
     )
 CASE_DIR = get_case_study_dir(CASE_STUDY_ID)
@@ -168,7 +176,7 @@ n_assets = prices["symbol"].n_unique()
 # `MAX_SYMBOLS` reduces the price panel, and until the run says so in its own specification
 # that reduction did not reach `backtest_hash`: a reduced run and the full run over the same
 # predictions hashed alike, so the second was served the first's result and the reduction
-# bought nothing (ml4t/agent-workspace#911). Declaring it here, before anything is hashed,
+# bought nothing. Declaring it here, before anything is hashed,
 # gives a reduced run an identity of its own; `run_backtest` checks the panel against the
 # declaration and narrows the predictions to it, so the sweep ranks the cross-section this
 # says it ranks and `n_assets` above describes that same set. A full run declares nothing and
@@ -185,7 +193,7 @@ if EXECUTION_TIER == "canonical" and MAX_SYMBOLS:
     raise ValueError(
         "MAX_SYMBOLS narrows the universe this run trades, which makes it a different "
         "portfolio from the declared one and gives it its own backtest identity "
-        "(ml4t/agent-workspace#911). A canonical run trades the declared universe: set "
+        ". A canonical run trades the declared universe: set "
         "MAX_SYMBOLS=0, or run under EXECUTION_TIER='preview' with a WORKSPACE."
     )
 TRADED_UNIVERSE = traded_universe_declaration(prices) if MAX_SYMBOLS else None
@@ -194,8 +202,7 @@ TRADED_UNIVERSE = traded_universe_declaration(prices) if MAX_SYMBOLS else None
 # declared k fits `n_assets`. It used to sit in the `else` of `if TOP_K:`, so a papermill
 # TOP_K skipped the check as well as the default it was there to supply. At MAX_SYMBOLS: 3
 # with TOP_K: 1 that is what let this notebook run a `6 predictions x 0 schemes` sweep,
-# register nothing, and report an analysis of rows the fixture already held
-# (ml4t/agent-workspace#1084).
+# register nothing, and report an analysis of rows the fixture already held.
 _feasible_top_k = get_top_k_values_for(CASE_STUDY_ID, BACKTEST_LABEL, n_assets)
 PLUMBING_TOP_K = TOP_K if TOP_K else _feasible_top_k[0]
 print(
@@ -279,14 +286,16 @@ except ValueError as e:
 # %%
 # `Study.at` is the read-only form: one root, no activation. These notebooks only read the
 # populations - their backtests reach the registry by their own paths - and every other way in
-# ends in `activate()`, which rewrites `ML4T_OUTPUT_DIR` process-wide. `open_study` with the
-# canonical tier routes to `Study.regenerate`, which refuses unless `features`, `labels` and
-# `run_log` are symlinks: true in a maintainer worktree, false in every clean clone and CI run.
-# `CASE_DIR` is already the directory this notebook resolved, including under a preview, so
+# ends in `activate()`, which rewrites `ML4T_OUTPUT_DIR` process-wide. `open_study` at the
+# canonical tier with no workspace routes to `Study.regenerate`, which refuses unless
+# `features`, `labels` and `run_log` are symlinks: true in a maintainer worktree, false in
+# every clean clone and CI run. Given a workspace it routes to `Study.open` instead, which is
+# why the branch above opens one whenever `WORKSPACE` is set rather than only for a preview.
+# `CASE_DIR` is already the directory this notebook resolved, including under a workspace, so
 # asking it directly answers for the registry the rest of the notebook reads.
 _study = (
-    _preview_study
-    if _preview_study is not None
+    _workspace_study
+    if _workspace_study is not None
     else Study.at(CASE_DIR, case_study=CASE_STUDY_ID, entry_point="14_backtest")
 )
 _members, _population_notes = prediction_members_in_force(_study, CASE_DIR)
@@ -463,16 +472,18 @@ SUPERSEDES_BASELINE_POPULATIONS: dict[str, str] = {}
 _plan = None
 try:
     _writable = (
-        _preview_study
-        if _preview_study is not None
+        _workspace_study
+        if _workspace_study is not None
         else open_study(CASE_STUDY_ID, entry_point="14_backtest")
     )
 except PermissionError as exc:
     print(f"Not recording the baseline plan here: {exc}")
 else:
-    # A preview's `root` stays the case directory while its writes go to the workspace, so
-    # the registry this run writes is `storage_root` for its tier. At canonical the two are
-    # identical and the guard is exactly as strict as before.
+    # `storage_root` is the registry this run writes, which is not always `root`: a preview's
+    # `root` stays the case directory while its writes go to `<workspace>/.preview/<case>`. A
+    # canonical run, with or without a workspace, writes its own root. Either way the guard
+    # compares it against the directory the sweep above read, so a run that reads one registry
+    # and records its plan in another is refused rather than recorded.
     if _writable.storage_root(EXECUTION_TIER) != CASE_DIR:
         raise RuntimeError(
             f"14 ran its sweep against {CASE_DIR} but opened a study writing to {_writable.storage_root(EXECUTION_TIER)}. "
@@ -609,7 +620,7 @@ all_baselines = explorer.best(
 # An empty read here is a statement about the registry, not a result to summarise. The
 # division below is the first thing to touch it, so without this the failure arrives as
 # `ZeroDivisionError: division by zero` and reads like a defect in the analysis - which is
-# how ml4t/agent-workspace#1086 presented. The population is in force and its members are
+# how it presented after a fixture regeneration. The population is in force and its members are
 # registered; what none of them has is a backtest, and only the counts say so.
 if CURRENT_MEMBERS is not None and all_baselines.is_empty():
     _signal_rows = explorer.specs("signal").height
@@ -622,7 +633,7 @@ if CURRENT_MEMBERS is not None and all_baselines.is_empty():
         f"describing different generations rather than an empty registry. A fixture "
         f"generated through a stage earlier than the backtest stage produces exactly this: "
         f"the model notebooks declare the population and nothing goes on to backtest its "
-        f"members (ml4t/agent-workspace#1086)."
+        f"members."
     )
 
 search_context = {

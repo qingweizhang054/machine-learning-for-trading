@@ -73,6 +73,15 @@
 #
 # **Prerequisites**: [`03_econml_dml`](03_econml_dml.ipynb) for DML methodology;
 # crypto premium data from Ch2 data pipeline
+#
+# [Why Orthogonalization Works: The Mechanism Behind Double Machine
+# Learning](https://ml4trading.io/primer/why-orthogonalization-works-the-mechanism-behind-double-machine-learning/)
+# covers the estimator and its cross-fitting. [Interference, Spillovers, and SUTVA Violations in
+# Financial
+# Markets](https://ml4trading.io/primer/interference-spillovers-and-sutva-violations-in-financial-markets/)
+# covers the failure mode listed in the design contract: nineteen perpetuals in one bar are not
+# nineteen independent units, and cross-symbol contagion breaks the assumption the standard error
+# is built on.
 
 # %% [markdown]
 # ## 1. Setup and Imports
@@ -679,7 +688,7 @@ print(f"  Difference: {abs(econml_effect - dml_effect):.6f}")
 # the confounding along with the effect. An estimate that is itself biased then sits far from
 # its own permutation null and the test reports that distance. Measured on twelve synthetic
 # panels with a true effect of exactly zero, the studentized comparison still rejects at the
-# conventional five percent level on five of the twelve (ml4t/agent-workspace#1120). The sweep
+# conventional five percent level on five of the twelve. The sweep
 # below compares block lengths against a shuffle; it does not certify a significance level.
 
 # %%
